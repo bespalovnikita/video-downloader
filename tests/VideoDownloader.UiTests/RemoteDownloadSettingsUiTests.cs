@@ -261,6 +261,12 @@ internal sealed partial class UiScenario
                 !buttons[0].IsEnabled && buttons[2].IsEnabled)
             {
                 stage=3;
+                if(content.Children.OfType<ContentControl>().Single().Content is MediaElement media)
+                    media.RaiseEvent(new RoutedEventArgs(MediaElement.MediaEndedEvent));
+            }
+            else if(stage==3 && player.Title.Contains("(2/2) — second.mp4",StringComparison.Ordinal))
+            {
+                stage=4;
                 player.Close();
             }
         };
@@ -276,7 +282,7 @@ internal sealed partial class UiScenario
             Dispatcher.PushFrame(frame);
         }
         playback.GetAwaiter().GetResult();
-        if(stage!=3)throw new InvalidOperationException("The VPS player must navigate the ordered selection in both directions.");
+        if(stage!=4)throw new InvalidOperationException("The VPS player must navigate in both directions and advance when media finishes.");
     }
 
     private static async Task ReplyToCapabilityProbeAsync(TcpListener server,string username,string password,CancellationToken token,

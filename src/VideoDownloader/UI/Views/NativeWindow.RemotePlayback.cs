@@ -138,7 +138,11 @@ public sealed partial class NativeWindow
                     if(!ReferenceEquals(media,element))return;
                     playing=false;
                     UpdateToggle();
-                    if(index+1<files.Count)SwitchTo(index+1);
+                    if(index+1<files.Count)
+                        _=player.Dispatcher.BeginInvoke(()=>
+                        {
+                            if(ReferenceEquals(media,element))SwitchTo(index+1);
+                        });
                 };
                 failure=bridge.FailureToken.Register(()=>_ = owner.Dispatcher.BeginInvoke(()=>
                 {
