@@ -36,10 +36,11 @@ public sealed partial class NativeWindow
         var next = new Button { Content = ErrorMessages.Text("Далее", "Next page"), IsEnabled = false };
         var remove = new Button { IsEnabled = false };
         var prioritize = new Button { Content = ErrorMessages.Text("Поднять в очереди", "Move to front") };
+        var play = new Button { Content = ErrorMessages.Text("Воспроизвести", "Play") };
         var pickup = new Button { Content = ErrorMessages.Text("Забрать сейчас", "Get now") };
         var receivedOnly = new CheckBox { Content = ErrorMessages.Text("Уже получено на ПК", "Already received on Windows"),
             Margin = new Thickness(6, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { refresh, first, next, prioritize, pickup, remove })
+        foreach (var button in new[] { refresh, first, next, prioritize, pickup, play, remove })
         {
             button.Margin = new Thickness(0, 0, 6, 4);
             toolbar.Children.Add(button);
@@ -48,8 +49,12 @@ public sealed partial class NativeWindow
         DockPanel.SetDock(toolbar, Dock.Top);
         panel.Children.Add(toolbar);
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
-        DockPanel.SetDock(status, Dock.Bottom);
-        panel.Children.Add(status);
+        var feedback = new ScrollViewer
+        {
+            Content = status, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        DockPanel.SetDock(feedback, Dock.Bottom);
+        panel.Children.Add(feedback);
         var grid = new DataGrid
         {
             AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, CanUserSortColumns = false,
@@ -68,8 +73,8 @@ public sealed partial class NativeWindow
         string? current = null;
         string? following = null;
         bool busy = false;
-        DownloadItem? pickupQueueRow = null;
-        string? pickupQueueJobId = null;
+        var queuedPickups = new Dictionary<DownloadItem,string>();
+        bool handoffPickups=false;
 
         void AddColumn(string russian, string english, string property, DataGridLength width)
         {
@@ -86,16 +91,12 @@ public sealed partial class NativeWindow
         {
             var rows = grid.SelectedItems.OfType<RemoteQueueRow>().ToArray();
             var selected = rows.Length == 1 ? rows[0] : null;
-            bool files = rows.Length > 0 && rows.All(row => row.HasFile);
-            remove.Content = files && rows.Length > 1 ? ErrorMessages.Text("Удалить выбранные…", "Delete selected…") : files
-                ? ErrorMessages.Text("Удалить файл…", "Delete file…")
-                : ErrorMessages.Text("Отменить задание…", "Cancel job…");
-            remove.IsEnabled = !busy && (files || selected is not null) && rows.All(row => row.CanRemove);
-            remove.ToolTip = rows.Any(row => row.HasFile && !row.CanRemove)
-                ? ErrorMessages.Text("Первый час хранения файл защищён от удаления.", "The file is protected during its first hour.") : null;
-            ToolTipService.SetShowOnDisabled(remove, true);
+            remove.Content = rows.Length > 1 ? ErrorMessages.Text("Удалить выбранные…", "Delete selected…")
+                : ErrorMessages.Text("Удалить с VPS…", "Delete from VPS…");
+            remove.IsEnabled = !busy && rows.Length > 0;
             prioritize.IsEnabled = !busy && selected?.Item.State == "queued";
-            pickup.IsEnabled = !busy && selected?.HasFile == true && PickupAvailable();
+            pickup.IsEnabled = !busy && rows.Any(row => row.HasFile) && PickupAvailable();
+            play.IsEnabled = !busy && selected?.HasFile==true;
             receivedOnly.IsEnabled = !busy;
             refresh.IsEnabled = !busy;
             first.IsEnabled = !busy && current is not null;
@@ -143,8 +144,7 @@ public sealed partial class NativeWindow
             catch (Exception error) when (RemoteDownloadClient.IsRemoteFailure(error) ||
                 error is UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
             {
-                if (!token.IsCancellationRequested) status.Text = error is HttpRequestException or TimeoutException
-                    ? RemoteDownloadClient.DescribeConnectionFailure(error) : ErrorMessages.ForException(error);
+                if (!token.IsCancellationRequested) status.Text = DescribeOperationFailure(error);
             }
             finally
             {
@@ -168,98 +168,122 @@ public sealed partial class NativeWindow
                 return ErrorMessages.Text("Задание поднято в очереди.", "The job moved to the front of the queue.");
             });
         };
+        async Task<string> PickupOneAsync(RemoteQueueRow row, RemoteDownloadJournal journal, DownloadOptions options,
+            RemoteDownloadClient client)
+        {
+            if (row.Item.State == "completed" && journal.FindById(row.Item.Id) is { ReceivedLocally: false } assignment)
+            {
+                var localRow = SessionState.Queue.FirstOrDefault(item => item.Url == assignment.Request.Url);
+                if (localRow is not null && SessionState.Coordinator is { IsRunning: true } coordinator)
+                {
+                    if (SessionState.TryStartRemotePickup(localRow,row.Item.Id,connection))
+                        return ErrorMessages.Text("Передача добавлена в очередь Windows.", "The transfer joined the Windows queue.");
+                    if (coordinator.IsPending(localRow))
+                        return ErrorMessages.Text("Windows уже обрабатывает это задание.", "Windows is already working on this job.");
+                }
+                else if (localRow is { CanResume: true, ResumeState: null } && localRow.Status!="Completed")
+                {
+                    queuedPickups[localRow]=row.Item.Id;
+                    return ErrorMessages.Text("Передача добавлена в очередь Windows.", "The transfer joined the Windows queue.");
+                }
+            }
+            string path = await Task.Run(() => client.PickupAsync(row.Item, options.OutputDirectory,
+                progress => _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (busy && !token.IsCancellationRequested)
+                        status.Text = ErrorMessages.Text($"Получение файла — {progress.Percent:0}%.", $"Receiving the file — {progress.Percent:0}%.");
+                }), token), token);
+            _lifecycle.NotifyInformation("Video Downloader", ErrorMessages.Text(
+                $"Сохранено на ПК: {Path.GetFileName(path)}", $"Saved on Windows: {Path.GetFileName(path)}"));
+            try
+            {
+                using var acknowledgement = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                await Task.Run(() => client.ConfirmPickupAsync(row.Item.Id, path, row.Item.Size!.Value,
+                    acknowledgement.Token), acknowledgement.Token);
+            }
+            catch (Exception error) when (RemoteDownloadClient.IsRemoteFailure(error) || error is UnauthorizedAccessException)
+            {
+                return ErrorMessages.Text($"Файл сохранён: {path}. Подтверждение серверу пока не отправлено.",
+                    $"File saved: {path}. The receipt has not reached the server yet.");
+            }
+            return ErrorMessages.Text($"Файл сохранён: {path}", $"File saved: {path}");
+        }
+
+        play.Click += async (_, _) =>
+        {
+            if(busy || grid.SelectedItems.Count!=1 || grid.SelectedItem is not RemoteQueueRow { HasFile:true } row)return;
+            try { await PlayRemoteFileAsync(dialog, connection, row.Item, token); }
+            catch(Exception error) when(RemoteDownloadClient.IsRemoteFailure(error) || error is ArgumentException or
+                InvalidOperationException or System.Net.Sockets.SocketException)
+            {
+                if(!token.IsCancellationRequested)status.Text=ErrorMessages.Text(
+                    "Не удалось открыть файл для воспроизведения.","Could not open the file for playback.");
+            }
+        };
         pickup.Click += async (_, _) =>
         {
-            if (busy || grid.SelectedItems.Count != 1 || grid.SelectedItem is not RemoteQueueRow { HasFile: true } row ||
-                !PickupAvailable()) return;
+            var rows = grid.SelectedItems.OfType<RemoteQueueRow>().Where(row=>row.HasFile).ToArray();
+            if (busy || rows.Length == 0 || !PickupAvailable()) return;
             await LoadAsync(current, async () =>
             {
-                if (row.Item.State == "completed")
-                {
-                    var journal = new RemoteDownloadJournal(_storage, connection, Log);
-                    await Task.Run(() => journal.Load(), token);
-                    token.ThrowIfCancellationRequested();
-                    var assignment = journal.FindById(row.Item.Id);
-                    if (assignment is { ReceivedLocally: false })
-                    {
-                        var localRow = SessionState.Queue.FirstOrDefault(item => item.Url == assignment.Request.Url);
-                        if (localRow is not null && SessionState.Coordinator is { IsRunning: true } coordinator)
-                        {
-                            if (SessionState.TryStartRemotePickup(localRow,row.Item.Id,connection))
-                            {
-                                dialog.Close();
-                                return "";
-                            }
-                            if (coordinator.IsPending(localRow))
-                                return ErrorMessages.Text("Windows уже обрабатывает это задание.",
-                                    "Windows is already working on this job.");
-                        }
-                        else if (localRow is { CanResume: true, ResumeState: null } && localRow.Status!="Completed")
-                        {
-                            pickupQueueRow=localRow;
-                            pickupQueueJobId=row.Item.Id;
-                            dialog.Close();
-                            return "";
-                        }
-                    }
-                }
+                var journal = new RemoteDownloadJournal(_storage, connection, Log);
+                await Task.Run(() => journal.Load(), token);
                 var options = ReadOptions();
                 options.PinOutputDirectory();
                 using var client = new RemoteDownloadClient(connection, _storage, Log);
-                string path = await Task.Run(() => client.PickupAsync(row.Item, options.OutputDirectory,
-                    progress => _ = Dispatcher.BeginInvoke(() =>
-                    {
-                        if (busy && !token.IsCancellationRequested)
-                            status.Text = ErrorMessages.Text($"Получение файла — {progress.Percent:0}%.", $"Receiving the file — {progress.Percent:0}%.");
-                    }), token), token);
-                _lifecycle.NotifyInformation("Video Downloader", ErrorMessages.Text(
-                    $"Сохранено на ПК: {Path.GetFileName(path)}", $"Saved on Windows: {Path.GetFileName(path)}"));
-                try
+                var results = new List<string>();
+                foreach(var row in rows)
                 {
-                    using var acknowledgement = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-                    await Task.Run(() => client.ConfirmPickupAsync(row.Item.Id, path, row.Item.Size!.Value,
-                        acknowledgement.Token), acknowledgement.Token);
+                    token.ThrowIfCancellationRequested();
+                    string result;
+                    try { result=await PickupOneAsync(row,journal,options,client); }
+                    catch(Exception error) when(!token.IsCancellationRequested && (RemoteDownloadClient.IsRemoteFailure(error) ||
+                        error is UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException))
+                    { result=DescribeOperationFailure(error); }
+                    results.Add(rows.Length==1?result:$"{row.Name} — {result}");
                 }
-                catch (Exception error) when (RemoteDownloadClient.IsRemoteFailure(error) || error is UnauthorizedAccessException)
+                if(queuedPickups.Count>0)
                 {
-                    return ErrorMessages.Text($"Файл сохранён: {path}. Подтверждение серверу пока не отправлено.",
-                        $"File saved: {path}. The receipt has not reached the server yet.");
+                    foreach(var result in results) Log(result);
+                    handoffPickups=true;
+                    dialog.Close();
                 }
-                return ErrorMessages.Text($"Файл сохранён: {path}", $"File saved: {path}");
+                return string.Join(Environment.NewLine,results);
             });
         };
         remove.Click += async (_, _) =>
         {
             var rows = grid.SelectedItems.OfType<RemoteQueueRow>().ToArray();
-            if (busy || rows.Length == 0 || rows.Any(row => !row.CanRemove) ||
-                rows.Length > 1 && rows.Any(row => !row.HasFile)) return;
-            string question;
-            if (rows[0].HasFile)
+            if (busy || rows.Length == 0) return;
+            string question = ErrorMessages.Text($"Удалить с VPS выбранные задания ({rows.Length})? Активные загрузки будут отменены.",
+                $"Remove the selected jobs from the VPS ({rows.Length})? Active downloads will be cancelled.");
+            if(rows.Length==1)question+=Environment.NewLine+rows[0].Name;
+            long bytes=rows.Where(row=>row.HasFile).Sum(row=>Math.Clamp(row.Item.Size??0,0,15_000_000_000L));
+            if(bytes>0)
             {
-                string space = DisplayValueConverter.Bytes(rows.Sum(row => Math.Clamp(row.Item.Size ?? 0, 0, 15_000_000_000L)));
-                question = ErrorMessages.Text(
-                    $"Удалить выбранные копии с сервера ({rows.Length})? Освободится до {space}.",
-                    $"Delete the selected server copies ({rows.Length})? Up to {space} will be freed.");
+                string space=DisplayValueConverter.Bytes(bytes);
+                question+=Environment.NewLine+ErrorMessages.Text($"Освободится до {space}.",$"Up to {space} will be freed.");
             }
-            else question = ErrorMessages.Text($"Отменить скачивание на сервере?\n\n{rows[0].Name}",
-                $"Cancel the download on the server?\n\n{rows[0].Name}");
             if (MessageBox.Show(dialog, question, dialog.Title, MessageBoxButton.YesNo,
                 MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             await LoadAsync(current, async () =>
             {
                 int removed = 0;
+                string? failure = null;
                 foreach (var row in rows)
                 {
+                    token.ThrowIfCancellationRequested();
                     try
                     {
                         await RemoteDownloadClient.RemoveQueueItemAsync(connection, row.Item, token);
                         removed++;
                     }
-                    catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict) { }
+                    catch (Exception error) when (!token.IsCancellationRequested && RemoteDownloadClient.IsRemoteFailure(error))
+                    { failure=DescribeOperationFailure(error); }
                 }
-                return removed == rows.Length ? ErrorMessages.Text($"Обработано: {removed}.", $"Processed: {removed}.") :
-                    ErrorMessages.Text($"Обработано: {removed} из {rows.Length}. Остальные файлы недоступны или защищены.",
-                        $"Processed: {removed} of {rows.Length}. The other files are unavailable or protected.");
+                return failure is null ? ErrorMessages.Text($"Удалено с VPS: {removed}.", $"Removed from the VPS: {removed}.") :
+                    ErrorMessages.Text($"Удалено с VPS: {removed} из {rows.Length}. {failure}",
+                        $"Removed from the VPS: {removed} of {rows.Length}. {failure}");
             });
         };
         dialog.Loaded += async (_, _) =>
@@ -272,21 +296,22 @@ public sealed partial class NativeWindow
         _remoteQueueManagerOpen = true;
         try { dialog.ShowDialog(); }
         finally { _remoteQueueManagerOpen = false; }
-        if (pickupQueueRow is not null && !_closing && !_disposed)
+        if (handoffPickups && !_closing && !_disposed)
         {
             var options=ReadOptions();
-            options.RemotePickupJobId=pickupQueueJobId;
-            _ = StartWithConfirmationAsync([pickupQueueRow], new HashSet<DownloadItem> { pickupQueueRow },
+            options.RemotePickupJobIds=queuedPickups.ToDictionary(pair=>pair.Key.Url,pair=>pair.Value,StringComparer.Ordinal);
+            _ = StartWithConfirmationAsync(queuedPickups.Keys, queuedPickups.Keys.ToHashSet(),
                 preparedOptions: options, serverOnly: true, reconnect: connection);
         }
     }
+
+    private static string DescribeOperationFailure(Exception error)=>error is HttpRequestException or TimeoutException
+        ? RemoteDownloadClient.DescribeConnectionFailure(error) : ErrorMessages.ForException(error);
 
     private sealed class RemoteQueueRow(RemoteQueueItem item)
     {
         public RemoteQueueItem Item { get; } = item;
         public bool HasFile => Item.State is "completed" or "received";
-        public bool CanRemove => !HasFile || Item.DeleteAfter is not double threshold ||
-            threshold <= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         public string Name => Item.Name is { Length: > 0 } name ? name : $"{Item.Source} [{Item.Id[..8]}]";
         public string Size => Item.Size is > 0 ? DisplayValueConverter.Bytes(Item.Size.Value) : "";
         public string Expires => Item.ExpiresAt is >= 0 and < 253402213200

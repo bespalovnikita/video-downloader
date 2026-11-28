@@ -357,8 +357,11 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIsNone(last_page["next"])
         last = f"{queue}/{ids[-1]}"
         self.assertEqual(client.request("DELETE", last + "/file").status, 409)
-        self.assertEqual(client.request("DELETE", last).status, 204)
-        self.assertEqual(client.request("GET", last).json()["state"], "cancelled")
+        self.assertEqual(client.request("DELETE", last + "/remove", authenticated=False).status, 401)
+        self.assertEqual(client.request("DELETE", last + "/remove").status, 204)
+        cancelled = client.request("GET", last).json()
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertTrue(cancelled["removed"])
         self.assertIsNone(client.request("GET", queue).json()["next"])
 
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
@@ -409,15 +412,24 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(client.request("DELETE", path).status, 204)  # Cancelling a stale active row cannot delete a file.
         self.assertTrue(result.is_file())
         self.assertEqual(client.request("DELETE", path + "/file").status, 409)
-        with sqlite3.connect(self.directory / "data" / "queue.sqlite3") as db:
-            db.execute("UPDATE remote_jobs SET expires_at = ? WHERE id = ?", (time.time() + 22 * 3600, job_id))
+        self.assertEqual(client.request("DELETE", path + "/remove", headers={"X-Video-Downloader": "0"}).status, 403)
         for _ in range(2):
-            self.assertEqual(client.request("DELETE", path + "/file").status, 204)
+            self.assertEqual(client.request("DELETE", path + "/remove").status, 204)
         self.assertFalse(result.exists())
         self.assertEqual(client.request("GET", queue).json()["jobs"], [])
         self.assertEqual(client.request("GET", path + "/file").status, 404)
         self.assertEqual(client.request("POST", path + "/received").status, 204)
         self.assertEqual(client.request("PUT", path, body=body).json()["state"], "failed")
+
+        received_id = "b" * 32
+        received = f"{queue}/{received_id}"
+        self.assertEqual(client.request("PUT", received, body=body).status, 200)
+        self.wait_for_remote(client, received, "completed")
+        self.assertEqual(client.request("POST", received + "/received").status, 204)
+        self.assertEqual(client.request("DELETE", received + "/remove").status, 204)
+        self.assertFalse((self.directory / "data" / "files" / received_id).exists())
+        self.assertEqual(client.request("GET", received).json()["state"], "received")
+        self.assertEqual(client.request("GET", queue).json()["jobs"], [])
 
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
     def test_four_delegated_transfers_and_receipt_backpressure(self):
@@ -632,12 +644,17 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(client.request("PUT", path, body=self.remote_body(source.url(name))).status, 200)
         with source.transfers:
             self.assertTrue(source.transfers.wait_for(lambda: len(source.paused_transfers) == 2, timeout=12))
-        self.assertEqual(client.request("DELETE", first).status, 204)
+        self.assertEqual(client.request("DELETE", first + "/remove").status, 204)
         self.assertEqual(client.request("GET", first).json()["state"], "cancelled")
         self.assertEqual(client.request("GET", second).json()["state"], "downloading")
         source.release_transfer.set()
         self.wait_for_remote(client, second, "completed")
         self.assertEqual(client.request("GET", first + "/file").status, 404)
+        stage = self.directory / "data" / "staging" / first.rsplit("/", 1)[1]
+        deadline = time.monotonic() + 5
+        while stage.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(stage.exists())
 
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
     def test_background_download_is_retrievable_and_supports_resume(self):

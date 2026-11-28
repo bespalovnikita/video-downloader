@@ -23,7 +23,7 @@ STATIC_FILES = {
     "/static/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
 JOB_PATH = re.compile(r"/api/jobs/([1-9][0-9]{0,18})(/retry|/file)?")
-REMOTE_JOB_PATH = re.compile(r"/api/remote/jobs/([0-9a-f]{32})(/file|/received|/priority)?")
+REMOTE_JOB_PATH = re.compile(r"/api/remote/jobs/([0-9a-f]{32})(/file|/received|/priority|/remove)?")
 BYTE_RANGE = re.compile(r"bytes=([0-9]{0,19})-([0-9]{0,19})", re.IGNORECASE)
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_URLS = 100
@@ -258,6 +258,14 @@ class DownloadHandler(BaseHTTPRequestHandler):
             if job is None:
                 raise RequestError(HTTPStatus.CONFLICT, "Этот идентификатор уже принадлежит другому заданию.")
             self.send_json(HTTPStatus.OK, job)
+            return
+        if method == "DELETE" and suffix == "/remove":
+            try:
+                store.remove_remote_job(job_id)
+            except OSError:
+                logging.exception("Could not remove remote job %s", job_id)
+                raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Не удалось удалить задание.") from None
+            self.send_empty(HTTPStatus.NO_CONTENT)
             return
         if method == "DELETE" and suffix == "/file":
             try:

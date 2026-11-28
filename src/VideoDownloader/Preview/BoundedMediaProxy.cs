@@ -8,7 +8,7 @@ using System.Text;
 namespace VideoDownloader.Native;
 
 /// <summary>
-/// A single-frame, memory-only bridge to one progressive media URL. FFmpeg sees
+/// A memory-only bridge to one progressive media URL. Media clients see
 /// only its unguessable loopback address; credentials and signed URLs stay here.
 /// </summary>
 internal sealed class BoundedMediaProxy : IAsyncDisposable
@@ -31,7 +31,9 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
     private readonly ConcurrentDictionary<int,Task> _handlers=new();
     private readonly SemaphoreSlim _readGate=new(1,1);
     private readonly object _disposeGate=new();
-    private readonly string _path="/"+Guid.NewGuid().ToString("N");
+    private readonly string _path;
+    private readonly PlaybackSource? _playback;
+    internal sealed record PlaybackSource(long Size,string Extension,string ContentType);
     private readonly Task _accept;
     private Exception? _failure;
     private Task? _dispose;
@@ -60,7 +62,8 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
     }
 
     internal BoundedMediaProxy(Uri mediaUrl,IReadOnlyDictionary<string,string> headers,CookieContainer cookies,
-        CancellationToken cancellationToken,long maxBytes=16L*1024*1024,Uri? originalHeaderOrigin=null,bool allowAudio=false)
+        CancellationToken cancellationToken,long maxBytes=16L*1024*1024,Uri? originalHeaderOrigin=null,bool allowAudio=false,
+        PlaybackSource? playback=null)
     {
         ArgumentNullException.ThrowIfNull(mediaUrl);
         ArgumentNullException.ThrowIfNull(headers);
@@ -84,6 +87,12 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
             if(headerCharacters>32*1024)throw new ArgumentException("Media request headers exceed their size limit.",nameof(headers));
             if(!BlockedHeader(name))accepted[name]=value;
         }
+        if(playback is not null && (playback.Size<=0 || playback.Extension.Length is <2 or >10 ||
+            playback.Extension[0]!='.' || !playback.Extension[1..].All(char.IsAsciiLetterOrDigit) ||
+            !MediaTypeHeaderValue.TryParse(playback.ContentType,out _)))
+            throw new ArgumentException("Invalid playback media.");
+        _playback=playback;
+        _path="/"+Guid.NewGuid().ToString("N")+playback?.Extension;
         _source=mediaUrl;_headerOrigin=originalHeaderOrigin;_headers=accepted;_cookies=cookies;_maxBytes=maxBytes;_allowAudio=allowAudio;
         FailureToken=_failed.Token;
         _stop=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -173,7 +182,7 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
         {await ErrorAsync(stream,404).ConfigureAwait(false);return null;}
         if(start[0] is not ("GET" or "HEAD"))
         {await ErrorAsync(stream,405).ConfigureAwait(false);return null;}
-        if(Interlocked.Increment(ref _requests)>MaxRequests)
+        if(Interlocked.Increment(ref _requests)>(_playback is null?MaxRequests:4096))
         {Fail(new IOException("The frame requires too many media requests."));return null;}
         RangeHeaderValue? range=null;
         foreach(string line in lines.Skip(1))
@@ -187,13 +196,16 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
             if(name.Equals("Range",StringComparison.OrdinalIgnoreCase))
             {
                 if(range is not null || !RangeHeaderValue.TryParse(value,out range) || range.Unit!="bytes" || range.Ranges.Count!=1 ||
-                    range.Ranges.Single().From is null || range.Ranges.Single().To is {} last && last<range.Ranges.Single().From)
+                    range.Ranges.Single().From is null && (_playback is null || range.Ranges.Single().To is not >0) ||
+                    range.Ranges.Single().To is {} last && last<range.Ranges.Single().From)
                 {await ErrorAsync(stream,416).ConfigureAwait(false);return null;}
             }
             if(name.Equals("Transfer-Encoding",StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("Content-Length",StringComparison.OrdinalIgnoreCase) && value!="0")
             {await ErrorAsync(stream,400).ConfigureAwait(false);return null;}
         }
+        if(_playback is not null && range?.Ranges.Single() is {From:null,To:long suffix})
+            range=new RangeHeaderValue(Math.Max(0,_playback.Size-suffix),_playback.Size-1);
         return new(start[0]=="HEAD",range);
     }
 
@@ -211,7 +223,10 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
             string cookie=_cookies.GetCookieHeader(target);
             if(cookie.Length>32*1024)throw new IOException("The media cookie header exceeds its size limit.");
             if(cookie.Length>0)request.Headers.TryAddWithoutValidation("Cookie",cookie);
-            var response=await _http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,_stop.Token).ConfigureAwait(false);
+            using var deadline=_playback is null?null:CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            deadline?.CancelAfter(TimeSpan.FromSeconds(30));
+            var response=await _http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline?.Token??_stop.Token).ConfigureAwait(false);
+            if(_playback is not null)return response;
             if(response.Headers.TryGetValues("Set-Cookie",out var receivedCookies))
                 foreach(string receivedCookie in receivedCookies)
                     try{_cookies.SetCookies(target,receivedCookie);}catch(CookieException){ }
@@ -246,6 +261,9 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
                 response.Content.Headers.ContentLength is {} length && length!=contentRange.To-contentRange.From+1)
                 throw new IOException("The media server returned an invalid byte range.");
         }
+        if(_playback is not null && (response.StatusCode==HttpStatusCode.PartialContent
+            ? contentRange?.Length!=_playback.Size : response.Content.Headers.ContentLength!=_playback.Size))
+            throw new IOException("The server playback file size changed.");
         string type=response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant()??"";
         if(type.Contains("mpegurl",StringComparison.Ordinal) || type.Contains("dash",StringComparison.Ordinal) ||
             type.Contains("xml",StringComparison.Ordinal) || type.Contains("json",StringComparison.Ordinal) ||
@@ -272,10 +290,11 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
                 if(response.Content.Headers.ContentLength is {} length)headers.Append("Content-Length: ").Append(length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
                 if(response.Content.Headers.ContentRange is {} range)headers.Append("Content-Range: ").Append(range).Append("\r\n");
                 if(response.StatusCode==HttpStatusCode.PartialContent || response.Headers.AcceptRanges.Contains("bytes"))headers.Append("Accept-Ranges: bytes\r\n");
-                headers.Append("Content-Type: ").Append(response.Content.Headers.ContentType?.MediaType??"application/octet-stream").Append("\r\n\r\n");
+                headers.Append("Content-Type: ").Append(_playback?.ContentType??response.Content.Headers.ContentType?.MediaType??"application/octet-stream").Append("\r\n\r\n");
                 if(!await WriteAsync(stream,Encoding.ASCII.GetBytes(headers.ToString())).ConfigureAwait(false) || request.Head)return;
                 using var input=await response.Content.ReadAsStreamAsync(_stop.Token).ConfigureAwait(false);
-                byte[] buffer=new byte[8192];
+                byte[] buffer=new byte[_playback is null?8192:64*1024];
+                using var readDeadline=_playback is null?null:CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 while(true)
                 {
                     int read;
@@ -283,7 +302,9 @@ internal sealed class BoundedMediaProxy : IAsyncDisposable
                     try
                     {
                         int wanted=(int)Math.Min(buffer.Length,_maxBytes-ReceivedBytes+1);
-                        read=await input.ReadAsync(buffer.AsMemory(0,wanted),_stop.Token).ConfigureAwait(false);
+                        readDeadline?.CancelAfter(TimeSpan.FromSeconds(30));
+                        read=await input.ReadAsync(buffer.AsMemory(0,wanted),readDeadline?.Token??_stop.Token).ConfigureAwait(false);
+                        readDeadline?.CancelAfter(Timeout.InfiniteTimeSpan);
                         if(Interlocked.Add(ref _received,read)>_maxBytes)
                             throw new IOException("The frame exceeds its media transfer limit ("+_maxBytes.ToString(CultureInfo.InvariantCulture)+" bytes).");
                     }
