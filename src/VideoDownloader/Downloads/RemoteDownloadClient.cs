@@ -98,10 +98,37 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
             BaseAddress = connection.Address,
             Timeout = Timeout.InfiniteTimeSpan
         };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
-            Convert.ToBase64String(Encoding.UTF8.GetBytes(connection.Username + ":" + connection.Password)));
+        client.DefaultRequestHeaders.Authorization = Authorization(connection);
         client.DefaultRequestHeaders.Add("X-Video-Downloader", "1");
         return client;
+    }
+
+    private static AuthenticationHeaderValue Authorization(RemoteDownloadConnection connection) =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(connection.Username + ":" + connection.Password)));
+
+    internal static BoundedMediaProxy OpenPlayback(RemoteDownloadConnection connection, RemoteQueueItem item, CancellationToken token)
+    {
+        if(!IsQueueId(item.Id) || item.State is not ("completed" or "received") || item.Size is not (>0 and <=15_000_000_000) ||
+            string.IsNullOrWhiteSpace(item.Name))
+            throw new InvalidDataException("Invalid server playback file.");
+        string extension=Path.GetExtension(SafeFileName(item.Name));
+        string type=extension switch
+        {
+            ".mp4" or ".m4v" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mkv" => "video/x-matroska",
+            ".mov" => "video/quicktime",
+            ".avi" => "video/x-msvideo",
+            ".wmv" => "video/x-ms-wmv",
+            ".mp3" => "audio/mpeg",
+            ".m4a" => "audio/mp4",
+            ".wav" => "audio/wav",
+            _ => "application/octet-stream"
+        };
+        var media=new Uri(connection.Address,"api/remote/jobs/"+item.Id+"/file");
+        return new BoundedMediaProxy(media,new Dictionary<string,string>{{"Authorization",Authorization(connection).ToString()}},
+            new CookieContainer(),token,maxBytes:item.Size.Value*8,allowAudio:true,
+            playback:new(item.Size.Value,extension,type));
     }
 
     internal static async Task<RemoteCapabilities> CheckConnectionAsync(RemoteDownloadConnection connection, CancellationToken token,
@@ -153,7 +180,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         CancellationToken token)
     {
         using var client = CreateHttpClient(connection, null);
-        string path = "api/remote/jobs/" + item.Id + (item.State is "completed" or "received" ? "/file" : "");
+        string path = "api/remote/jobs/" + item.Id + "/remove";
         await SendEmptyAsync(client, HttpMethod.Delete, path, token).ConfigureAwait(false);
     }
 
@@ -221,7 +248,8 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         }
 
         if (options.ReconnectServerOnly && (assignment is null ||
-            options.RemotePickupJobId is { } expectedId && assignment.JobId!=expectedId))
+            (options.RemotePickupJobId ?? options.RemotePickupJobIds?.GetValueOrDefault(row.Url)) is { } expectedId &&
+            assignment.JobId!=expectedId))
             throw new IOException(ErrorMessages.Text("Исходное серверное задание уже недоступно.",
                 "The original server job is no longer available."));
         var request = assignment?.Request ?? RemoteDownloadRequest.For(row, options)
@@ -714,7 +742,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
 }
 
 internal sealed record RemoteQueuePage(RemoteQueueItem[] Jobs, string? Next, long? FreeDiskBytes, long? UnclaimedBytes, long? UnclaimedLimitBytes);
-internal sealed record RemoteQueueItem(string Id, string State, string? Name, string? Source, long? Size, double? Progress, double? ExpiresAt, double? DeleteAfter,
+internal sealed record RemoteQueueItem(string Id, string State, string? Name, string? Source, long? Size, double? Progress, double? ExpiresAt,
     string? WaitingReason = null, bool Prioritized = false);
 
 internal sealed record RemoteQueueNotices(string[] Expiring, string? WaitingReason);

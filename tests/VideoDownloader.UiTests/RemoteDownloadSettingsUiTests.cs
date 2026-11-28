@@ -97,7 +97,14 @@ internal sealed partial class UiScenario
                     Require(queue.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,
                         ErrorMessages.Text("Качнуть через сервер","Download through server"))),
                         "Windows must offer the explicit server command in the queue context menu.");
-                    const string page="{\"jobs\":[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"state\":\"completed\",\"name\":\"fixture.mp4\",\"size\":1024,\"expiresAt\":2140000000,\"deleteAfter\":2140000000}],\"freeDiskBytes\":90000,\"unclaimedBytes\":0,\"unclaimedLimitBytes\":15000000000}";
+                    const string page="""
+                        {"jobs":[
+                          {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"completed","name":"fixture.mp4","size":1024,"expiresAt":2140000000,"deleteAfter":2140000000},
+                          {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","state":"received","name":"second.mp4","size":1024,"expiresAt":2140000000},
+                          {"id":"cccccccccccccccccccccccccccccccc","state":"downloading","source":"loopback"}
+                        ],"freeDiskBytes":90000,"unclaimedBytes":1024,"unclaimedLimitBytes":15000000000}
+                        """;
+
                     var queueResponse=ReplyToCapabilityProbeAsync(server,username,password,deadline.Token,page,"/bridge/api/remote/jobs");
                     bool foundFile=false;
                     var openUntil=DateTime.UtcNow.AddSeconds(5);
@@ -108,16 +115,23 @@ internal sealed partial class UiScenario
                             .FirstOrDefault(window=>window.Title==ErrorMessages.Text("Файловый менеджер серверной очереди","Server queue file manager"));
                         if(dialog?.Content is DockPanel panel && panel.Children.OfType<DataGrid>().SingleOrDefault() is {} grid)
                         {
-                            if(grid.Items.Count==1)
+                            if(grid.Items.Count==3)
                             {
                                 grid.SelectedIndex=0;
                                 var toolbar=panel.Children.OfType<WrapPanel>().Single();
-                                foundFile=toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
+                                var play=toolbar.Children.OfType<Button>().Single(button=>
+                                    Equals(button.Content,ErrorMessages.Text("Воспроизвести","Play")));
+                                bool canPlayReadyFile=play.IsEnabled;
+                                grid.SelectedItems.Clear();
+                                grid.SelectedItems.Add(grid.Items[0]);
+                                grid.SelectedItems.Add(grid.Items[1]);
+                                grid.SelectedItems.Add(grid.Items[2]);
+                                foundFile=canPlayReadyFile && !play.IsEnabled && toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
                                     Equals(button.Content,ErrorMessages.Text("Забрать сейчас","Get now"))) &&
                                     toolbar.Children.OfType<CheckBox>().Any(filter=>Equals(filter.Content,
                                         ErrorMessages.Text("Уже получено на ПК","Already received on Windows"))) &&
-                                    toolbar.Children.OfType<Button>().Any(button=>!button.IsEnabled &&
-                                        Equals(button.Content,ErrorMessages.Text("Удалить файл…","Delete file…")));
+                                    toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
+                                        Equals(button.Content,ErrorMessages.Text("Удалить выбранные…","Delete selected…")));
                             }
                             if(foundFile || DateTime.UtcNow>=openUntil)
                             {
@@ -139,7 +153,7 @@ internal sealed partial class UiScenario
                     }
                     queueResponse.GetAwaiter().GetResult();
                     Require(foundFile && controller.SessionState.Queue.Count==0,
-                        "The WPF manager must allow picking up a retained file while a Windows session is active.");
+                        "The WPF manager must allow picking up ready files and deleting a mixed selection during an active session.");
                     Click(save);
                     WaitForButton(save);
                     Require(secret.Password.Length==0 && File.Exists(settingsFile),"Saving the connection must clear the editable password field.");

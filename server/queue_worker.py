@@ -389,14 +389,25 @@ class JobStore:
             self._lock.notify_all()
             return cursor.rowcount == 1
 
-    def remove_remote_result(self, job_id: str) -> bool:
+    def remove_remote_job(self, job_id: str) -> None:
+        with self._lock:
+            row = self._read_job(job_id)
+            if row is None:
+                return
+            if row["status"] in {"queued", "downloading"}:
+                self.cancel_remote(job_id, error=REMOTE_RESULT_REMOVED)
+            elif not self.remove_remote_result(job_id, respect_retention=False):
+                if row["error"] == REMOTE_RESULT_EXPIRED and row["expires_at"] is not None:
+                    self._cleanup_remote_result(job_id, row["size"])
+
+    def remove_remote_result(self, job_id: str, *, respect_retention: bool = True) -> bool:
         with self._lock:
             row = self._read_job(job_id)
             if row is None:
                 return False
             if row["status"] in {"completed", "received"} and row["expires_at"] is not None and row["error"] != REMOTE_RESULT_REMOVED:
                 now = time.time()
-                if not row["expires_at"] - REMOTE_RESULT_TTL + REMOTE_MIN_RETENTION <= now < row["expires_at"]:
+                if respect_retention and not row["expires_at"] - REMOTE_RESULT_TTL + REMOTE_MIN_RETENTION <= now < row["expires_at"]:
                     return False
                 # Keep a receipt terminal even when the already collected file is deleted.
                 status = "received" if row["status"] == "received" else "failed"
@@ -416,14 +427,14 @@ class JobStore:
             row = self._read_job(job_id)
             return self._remote_summary(row) if row is not None else None
 
-    def cancel_remote(self, job_id: str) -> None:
+    def cancel_remote(self, job_id: str, *, error: str | None = None) -> None:
         with self._lock:
             with self._db:
                 self._db.execute("""
                     INSERT INTO remote_jobs(id, status) VALUES (?, 'cancelled')
-                    ON CONFLICT(id) DO UPDATE SET status = 'cancelled', progress = NULL
+                    ON CONFLICT(id) DO UPDATE SET status = 'cancelled', progress = NULL, error = ?
                     WHERE remote_jobs.status IN ('queued', 'downloading')
-                """, (job_id,))
+                """, (job_id, error))
             if self._read_job(job_id)["status"] == "cancelled":
                 process = self._processes.get(job_id)
                 if process is not None:

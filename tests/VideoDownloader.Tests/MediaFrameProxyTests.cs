@@ -40,6 +40,7 @@ internal static class MediaFrameProxyTests
         await ByteLimit(source,client,cookies);
         await IgnoredRange(source,client,cookies);
         await CancellationJoins(source,client,cookies);
+        await ServerPlaybackRanges(source,destination,client);
         Console.WriteLine("PASS: actual media proxy ranges, cookie/header scope, byte cap, request bounds and joined HTTP cancellation");
     }
 
@@ -157,6 +158,40 @@ internal static class MediaFrameProxyTests
 
     private static void Require(bool condition,string message)
     {if(!condition)throw new InvalidOperationException("Media frame proxy: "+message);}
+
+    private static async Task ServerPlaybackRanges(Fixture source,Fixture destination,HttpClient client)
+    {
+        string id=new string('a',32);
+        var connection=new RemoteDownloadConnection(new Uri(source.Url,"/"),"playback-user","playback-password");
+        var item=new RemoteQueueItem(id,"completed","fixture.mp4",null,Media.Length,100,null);
+        await using(var playback=RemoteDownloadClient.OpenPlayback(connection,item,CancellationToken.None))
+        {
+            Require(playback.Address.IsLoopback && playback.Address.AbsolutePath.EndsWith(".mp4",StringComparison.Ordinal) &&
+                playback.Address.UserInfo.Length==0,"The player must receive a loopback URL without VPS credentials.");
+            using var head=new HttpRequestMessage(HttpMethod.Head,playback.Address);
+            using var headers=await client.SendAsync(head);
+            Require(headers.Content.Headers.ContentLength==Media.Length && headers.Content.Headers.ContentType?.MediaType=="video/mp4",
+                "Playback must expose the completed file length and media type.");
+            using var seek=new HttpRequestMessage(HttpMethod.Get,playback.Address);
+            seek.Headers.Range=new RangeHeaderValue(null,32);
+            using var response=await client.SendAsync(seek);
+            Require(response.StatusCode==HttpStatusCode.PartialContent &&
+                (await response.Content.ReadAsByteArrayAsync()).SequenceEqual(Media[^32..]) && playback.ReceivedBytes==32,
+                "Playback seeking must stream just the requested tail from the VPS.");
+            var last=source.Requests.Last();
+            string token=Convert.ToBase64String(Encoding.UTF8.GetBytes("playback-user:playback-password"));
+            Require(last.Text.StartsWith("GET /api/remote/jobs/"+id+"/file ",StringComparison.Ordinal) &&
+                last.Header("Authorization")=="Basic "+token && last.Header("Range")=="bytes=2016-2047",
+                "Only the authenticated file route may receive the playback credentials and byte offset.");
+        }
+        int before=destination.Requests.Count;
+        await using var redirect=new BoundedMediaProxy(new Uri(source.Url,"/redirect"),Headers,new CookieContainer(),
+            CancellationToken.None,playback:new(Media.Length,".mp4","video/mp4"));
+        try { using var attempted=await client.GetAsync(redirect.Address); }
+        catch(HttpRequestException) { }
+        Require(redirect.Failure is not null && destination.Requests.Count==before,
+            "The VPS playback bridge must reject redirects instead of opening another origin.");
+    }
 
     private sealed record ReceivedRequest(string Text)
     {
