@@ -126,7 +126,7 @@ internal sealed partial class UiScenario
                                 grid.SelectedItems.Add(grid.Items[0]);
                                 grid.SelectedItems.Add(grid.Items[1]);
                                 grid.SelectedItems.Add(grid.Items[2]);
-                                foundFile=canPlayReadyFile && !play.IsEnabled && toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
+                                foundFile=canPlayReadyFile && play.IsEnabled && toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
                                     Equals(button.Content,ErrorMessages.Text("Забрать сейчас","Get now"))) &&
                                     toolbar.Children.OfType<CheckBox>().Any(filter=>Equals(filter.Content,
                                         ErrorMessages.Text("Уже получено на ПК","Already received on Windows"))) &&
@@ -153,7 +153,7 @@ internal sealed partial class UiScenario
                     }
                     queueResponse.GetAwaiter().GetResult();
                     Require(foundFile && controller.SessionState.Queue.Count==0,
-                        "The WPF manager must allow picking up ready files and deleting a mixed selection during an active session.");
+                        "The WPF manager must allow playing and picking up the ready files in a mixed selection during an active session.");
                     Click(save);
                     WaitForButton(save);
                     Require(secret.Password.Length==0 && File.Exists(settingsFile),"Saving the connection must clear the editable password field.");
@@ -167,6 +167,7 @@ internal sealed partial class UiScenario
                         StringComparison.Ordinal) && File.ReadAllText(settingsFile)==saved,
                         "A probe of an older server must reuse the saved credentials and display the slot limit without stale free space.");
                 }
+                TestPlaybackPlaylist(initial);
                 string settingsBeforeInvalidAddress=File.ReadAllText(settingsFile);
                 option.IsChecked=true;
                 endpoint.Text="http://remote-settings-canary.invalid/";
@@ -216,6 +217,66 @@ internal sealed partial class UiScenario
                 "Disabling shared downloads can preserve the encrypted connection for the next opt-in.");
         }
         finally{reopened.Dispose();restored.Close();}
+    }
+
+    private static void TestPlaybackPlaylist(Window owner)
+    {
+        using var idleServer=new TcpListener(IPAddress.Loopback,0);
+        idleServer.Start();
+        var connection=new RemoteDownloadConnection(
+            new Uri($"http://127.0.0.1:{((IPEndPoint)idleServer.LocalEndpoint).Port}/"),"playlist","fixture");
+        RemoteQueueItem[] files=[
+            new(new string('a',32),"completed","first.mp4",null,1024,100,null),
+            new(new string('b',32),"received","second.mp4",null,1024,100,null)
+        ];
+        int stage=0;
+        var expires=DateTime.UtcNow.AddSeconds(5);
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
+        timer.Tick+=(_,_)=>
+        {
+            var player=owner.OwnedWindows.OfType<Window>().FirstOrDefault(window=>
+                window.Title.StartsWith(ErrorMessages.Text("Воспроизведение с VPS","Playback from VPS"),StringComparison.Ordinal));
+            if(player is null)return;
+            if(DateTime.UtcNow>=expires)
+            {
+                player.Close();
+                return;
+            }
+            if(player.Content is not DockPanel content)return;
+            var buttons=content.Children.OfType<DockPanel>().Single().Children.OfType<StackPanel>().Single()
+                .Children.OfType<Button>().ToArray();
+            if(stage==0 && player.Title.Contains("(1/2) — first.mp4",StringComparison.Ordinal) &&
+                !buttons[0].IsEnabled && buttons[2].IsEnabled)
+            {
+                stage=1;
+                buttons[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            else if(stage==1 && player.Title.Contains("(2/2) — second.mp4",StringComparison.Ordinal) &&
+                buttons[0].IsEnabled && !buttons[2].IsEnabled)
+            {
+                stage=2;
+                buttons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            else if(stage==2 && player.Title.Contains("(1/2) — first.mp4",StringComparison.Ordinal) &&
+                !buttons[0].IsEnabled && buttons[2].IsEnabled)
+            {
+                stage=3;
+                player.Close();
+            }
+        };
+        timer.Start();
+        Task playback;
+        try { playback=NativeWindow.PlayRemoteFilesAsync(owner,connection,files,CancellationToken.None); }
+        finally { timer.Stop(); }
+        if(!playback.IsCompleted)
+        {
+            var frame=new DispatcherFrame();
+            _=playback.ContinueWith(_=>owner.Dispatcher.BeginInvoke(()=>frame.Continue=false),
+                CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+        }
+        playback.GetAwaiter().GetResult();
+        if(stage!=3)throw new InvalidOperationException("The VPS player must navigate the ordered selection in both directions.");
     }
 
     private static async Task ReplyToCapabilityProbeAsync(TcpListener server,string username,string password,CancellationToken token,

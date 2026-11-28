@@ -96,7 +96,7 @@ public sealed partial class NativeWindow
             remove.IsEnabled = !busy && rows.Length > 0;
             prioritize.IsEnabled = !busy && selected?.Item.State == "queued";
             pickup.IsEnabled = !busy && rows.Any(row => row.HasFile) && PickupAvailable();
-            play.IsEnabled = !busy && selected?.HasFile==true;
+            play.IsEnabled = !busy && rows.Any(row=>row.HasFile);
             receivedOnly.IsEnabled = !busy;
             refresh.IsEnabled = !busy;
             first.IsEnabled = !busy && current is not null;
@@ -211,8 +211,12 @@ public sealed partial class NativeWindow
 
         play.Click += async (_, _) =>
         {
-            if(busy || grid.SelectedItems.Count!=1 || grid.SelectedItem is not RemoteQueueRow { HasFile:true } row)return;
-            try { await PlayRemoteFileAsync(dialog, connection, row.Item, token); }
+            if(busy)return;
+            var selected=grid.SelectedItems.OfType<RemoteQueueRow>().ToHashSet();
+            var files=grid.Items.OfType<RemoteQueueRow>().Where(row=>row.HasFile && selected.Contains(row))
+                .Select(row=>row.Item).ToArray();
+            if(files.Length==0)return;
+            try { await PlayRemoteFilesAsync(dialog, connection, files, token); }
             catch(Exception error) when(RemoteDownloadClient.IsRemoteFailure(error) || error is ArgumentException or
                 InvalidOperationException or System.Net.Sockets.SocketException)
             {
