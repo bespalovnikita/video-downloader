@@ -73,7 +73,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
         }
     }
     public bool Add(DownloadItem item)=>Admit(item,false);
-    private bool Admit(DownloadItem item,bool resume,bool enqueue=true,string? preparedOutputRoot=null,string? remotePickupJobId=null)
+    private bool Admit(DownloadItem item,bool resume,bool enqueue=true,string? preparedOutputRoot=null,string? remotePickupJobId=null,LocalVpsRecovery? recovery=null)
     {
         lock(_completionGate)
         {
@@ -89,11 +89,15 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
             if(!resume && !_queued.TryAdd(item.Url,0))return false;
             if(resume)
             {
-                if((remotePickupJobId is null && item.Status!="Skipped" && !item.CanContinueFailedDownload) ||
+                if((remotePickupJobId is null && recovery is null && item.Status!="Skipped" && !item.CanContinueFailedDownload) ||
                     !item.AttemptFinished || _cancelled.ContainsKey(item.Url))return false;
                 _queued[item.Url]=0;
             }
-            var attempt=new DownloadAttempt(item,_stop.Token){RemotePickupJobId=remotePickupJobId};
+            var attempt=new DownloadAttempt(item,_stop.Token)
+            {
+                RemotePickupJobId=remotePickupJobId,
+                LocalVpsRecovery=recovery??_options.LocalVpsRecoveries?.GetValueOrDefault(item)
+            };
             _attempts[item.Url]=attempt;
             Interlocked.Increment(ref _outstanding);
             item.AttemptFinished=false;item.OutputRoot=outputRoot;
@@ -278,6 +282,11 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                 result=new DownloadResult(false,true,"",[],"",item.TransferredBytes);
             else
             {
+                if(attempt.LocalVpsRecovery is null)
+                {
+                    item.ServerRecoveryJobId=null;
+                    item.ServerRecoveryConnectionKey=null;
+                }
                 item.Slot=worker;item.Status="Running";item.State="Starting";_changed(item);
                 Trace(item,JournalLevel.Information,"job_start",$"url={DownloadProgressTrace.Quoted(item.Url)}");
                 if(_cancelled.ContainsKey(item.Url))linked.Cancel();
@@ -343,6 +352,12 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                 if(clean)DownloadCleanup.Retry(item);
             }
             if(acknowledge)await AcknowledgeRemoteAsync(item,attempt.RemoteArtifact!).ConfigureAwait(false);
+            if(item.Status=="Completed")
+            {
+                if(attempt.LocalVpsRecovery is {} recovery)await RemoveRecoveredVpsCopyAsync(item,recovery).ConfigureAwait(false);
+                item.ServerRecoveryJobId=null;
+                item.ServerRecoveryConnectionKey=null;
+            }
         }
         catch(OperationCanceledException)
         {

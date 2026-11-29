@@ -25,6 +25,7 @@ internal enum RemoteDownloadStage { Waiting, WaitingForSpace, Downloading, Recei
 
 internal sealed record RemoteDownloadProgress(RemoteDownloadStage Stage, double Percent, long BytesReceived, long TotalBytes,
     double BytesPerSecond = 0, string? WaitingReason = null);
+internal sealed record LocalVpsRecovery(RemoteDownloadConnection? Connection,string? JobId);
 internal sealed record RemoteDownloadArtifact(string JobId, string MediaPath, string Title, long Size);
 internal sealed class RemoteDownloadUnsupportedException() : IOException("Сервер передал коллекцию в локальную очередь.");
 
@@ -70,6 +71,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
     private const int MaxResponseBytes = 32 * 1024;
     private readonly HttpClient _http;
     private readonly RemoteDownloadJournal _journal;
+    private readonly string _connectionKey;
     private readonly Action<string> _log;
     private readonly TimeProvider _clock;
     private volatile bool _preserveAssignmentsOnStop;
@@ -82,6 +84,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
     {
         _log = log;
         _journal = new RemoteDownloadJournal(persistence, connection, log);
+        _connectionKey=RemoteDownloadJournal.ConnectionKey(connection);
         _http = CreateHttpClient(connection, handler);
         _clock = clock ?? TimeProvider.System;
     }
@@ -258,6 +261,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         bool reopening = assignment is not null;
         bool waitForConnection = row.ServerDownloadRequested;
         assignment ??= Register(request);
+        SetRecoveryIdentity(row,assignment);
         try
         {
             var status = options.ReconnectServerOnly
@@ -269,6 +273,7 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
                 DiscardPartial(assignment.JobId);
                 _journal.Remove(assignment);
                 assignment = Register(request);
+                SetRecoveryIdentity(row,assignment);
                 status = await PutAsync(assignment, token, waitForConnection).ConfigureAwait(false);
             }
             while (status.State is "queued" or "downloading")
@@ -346,6 +351,12 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         assignment = assignment with { ReceivedLocally = true };
         _journal.Write(assignment);
         await SendReceiptAsync(assignment, token).ConfigureAwait(false);
+    }
+
+    private void SetRecoveryIdentity(DownloadItem row,RemoteDownloadAssignment assignment)
+    {
+        row.ServerRecoveryConnectionKey=_connectionKey;
+        row.ServerRecoveryJobId=assignment.JobId;
     }
 
     private RemoteDownloadAssignment Register(RemoteDownloadRequest request)
@@ -574,6 +585,33 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
     {
         await SendEmptyAsync(HttpMethod.Post, "api/remote/jobs/" + jobId + "/received", token).ConfigureAwait(false);
         File.Delete(_journal.PickupReceiptPath(jobId));
+    }
+
+    internal async Task RemoveRecoveredCopyAsync(string jobId,string path,CancellationToken token)
+    {
+        OwnedFiles.RegularOrAbsent(path);
+        using(var published=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.Read))
+            published.Flush(flushToDisk:true);
+        AppPersistence.AtomicWrite(_journal.RecoveryRemovalPath(jobId),"remove",flushToDisk:true);
+        if(_journal.FindById(jobId) is null)_journal.Load();
+        await SendRecoveryRemovalAsync(jobId,token).ConfigureAwait(false);
+    }
+
+    private async Task SendRecoveryRemovalAsync(string jobId,CancellationToken token)
+    {
+        await SendEmptyAsync(HttpMethod.Delete,"api/remote/jobs/"+jobId+"/remove",token).ConfigureAwait(false);
+        var assignment=_journal.FindById(jobId);
+        if(assignment is not null)_journal.Remove(assignment);
+        DiscardPartial(jobId);
+        File.Delete(_journal.RecoveryRemovalPath(jobId));
+    }
+
+    internal async Task ReplayRecoveryRemovalsAsync(CancellationToken token)
+    {
+        if(!_journal.PendingRecoveryRemovals().Any())return;
+        _journal.Load();
+        foreach(string jobId in _journal.PendingRecoveryRemovals())
+            await SendRecoveryRemovalAsync(jobId,token).ConfigureAwait(false);
     }
 
     internal async Task ReplayPickupReceiptsAsync(CancellationToken token)

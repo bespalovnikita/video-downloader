@@ -30,6 +30,7 @@ internal static class RemoteDownloadClientTests
             await RefuseChangedTransferAsync(new AppPersistence(Path.Combine(root, "invalid-range")), deadline.Token);
             await AcceptFullRetryForSameEntityAsync(new AppPersistence(Path.Combine(root, "ignored-range")), deadline.Token);
             await ReuseLostSubmissionAsync(new AppPersistence(Path.Combine(root, "restart")), deadline.Token);
+            await ReplayRemovalAfterLocalRecoveryAsync(new AppPersistence(Path.Combine(root,"recover-locally")),deadline.Token);
             await ReconnectAfterExitAsync(new AppPersistence(Path.Combine(root, "exit")), deadline.Token);
             await RetryExpiredAssignmentAsync(new AppPersistence(Path.Combine(root, "expiry-on-reopen")),
                 expireOnReopen: true, deadline.Token);
@@ -297,6 +298,36 @@ internal static class RemoteDownloadClientTests
         var result = await reopened.DownloadAsync(row, new DownloadOptions { Quality = "2160" }, MakeStage(persistence), Resume, _ => { }, token);
         Require(job == Jobs + result.JobId && File.ReadAllBytes(result.MediaPath).SequenceEqual(Media),
             "Recovery must reuse the created assignment and complete its transfer.");
+    }
+
+    private static async Task ReplayRemovalAfterLocalRecoveryAsync(AppPersistence persistence,CancellationToken token)
+    {
+        string jobId=new string('a',32);
+        string published=Path.Combine(MakeStage(persistence),"saved.mp4");
+        File.WriteAllBytes(published,Media);
+        int attempts=0;
+        using(var client=Client(persistence,(request,_) =>
+        {
+            Require(request.Method==HttpMethod.Delete && PathOf(request)==Jobs+jobId+"/remove",
+                "Recovery must only remove the exact original server job.");
+            attempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }))
+        {
+            await RefusesAsync<HttpRequestException>(()=>client.RemoveRecoveredCopyAsync(jobId,published,token),
+                "A temporary server failure must be visible to the recovery worker.");
+        }
+        using var reopened=Client(persistence,(request,_) =>
+        {
+            Require(request.Method==HttpMethod.Delete && PathOf(request)==Jobs+jobId+"/remove",
+                "Replay must remove the same server job without submitting a download.");
+            attempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        });
+        await reopened.ReplayRecoveryRemovalsAsync(token);
+        await reopened.ReplayRecoveryRemovalsAsync(token);
+        Require(attempts==2 && File.ReadAllBytes(published).SequenceEqual(Media),
+            "The durable request must be replayed once and preserve the local result.");
     }
 
     private static async Task ReconnectAfterExitAsync(AppPersistence persistence, CancellationToken token)
