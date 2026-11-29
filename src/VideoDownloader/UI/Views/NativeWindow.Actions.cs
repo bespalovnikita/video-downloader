@@ -103,6 +103,7 @@ public sealed partial class NativeWindow
     {
         var selected=D.SelectedItems.Count==1?D.SelectedItem as DownloadItem:null;
         _downloadActionsRow=selected;_downloadActionsPath=selected?.Path??"";
+        F<WrapPanel>("DownloadSelectedActions").Visibility=selected is null?Visibility.Collapsed:Visibility.Visible;
         bool exists=selected!=null && File.Exists(selected.Path);
         F<Button>("OpenFileButton").IsEnabled=exists;
         F<Button>("OpenFolderButton").IsEnabled=exists;

@@ -254,7 +254,7 @@ public sealed partial class NativeWindow
         using var cancellation=new CancellationTokenSource();
         _remoteDownloadConnectionCheck=cancellation;
         var fields=F<StackPanel>("RemoteDownloadSettingsFields");
-        fields.IsEnabled=false;
+        fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=false;
         status.Text=ErrorMessages.Text("Проверяем подключение…","Checking the connection…");
         var probe=RemoteDownloadClient.CheckConnectionAsync(connection,cancellation.Token);
         _remoteDownloadConnectionCheckTask=probe;
@@ -282,7 +282,7 @@ public sealed partial class NativeWindow
         {
             _remoteDownloadConnectionCheck=null;
             _remoteDownloadConnectionCheckTask=null;
-            if(!_disposed && !_closing)fields.IsEnabled=true;
+            if(!_disposed && !_closing)fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=true;
         }
     }
 
@@ -302,7 +302,7 @@ public sealed partial class NativeWindow
         var fields=F<StackPanel>("RemoteDownloadSettingsFields");
         var enabled=K("RemoteDownloadsEnabledCheck");
         var status=T("RemoteDownloadSettingsStatus");
-        fields.IsEnabled=false;
+        fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=false;
         enabled.IsEnabled=false;
         try
         {
@@ -319,7 +319,7 @@ public sealed partial class NativeWindow
         }
         finally
         {
-            if(!_disposed && !_closing){fields.IsEnabled=true;enabled.IsEnabled=true;}
+            if(!_disposed && !_closing){fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=enabled.IsEnabled=true;}
         }
     }
 

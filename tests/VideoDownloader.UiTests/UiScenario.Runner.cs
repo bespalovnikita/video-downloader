@@ -215,6 +215,12 @@ internal sealed partial class UiScenario
             }
 
             Stage("testing configured output directory");
+            var queueActions=(Expander)window.FindName("QueueMoreActionsExpander")!;
+            var subscriptionsButton=(Button)window.FindName("SubscriptionsButton")!;
+            Require(!queueActions.IsExpanded && !queueActions.IsAncestorOf(subscriptionsButton),
+                "Subscriptions must have an independent entry point while queue maintenance starts collapsed.");
+            Require(((WrapPanel)window.FindName("DownloadSelectedActions")!).Visibility==Visibility.Collapsed,
+                "The download toolbar must be hidden until one row is selected.");
             var outputButton=(Button)window.FindName("OpenOutputDirectoryButton")!;
             Require(outputButton.IsEnabled && (string)outputButton.Content=="📂 Открыть папку загрузок",
                 "Output folder button must be visible and enabled without selecting a download.");

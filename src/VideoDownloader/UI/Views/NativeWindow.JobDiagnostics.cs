@@ -44,7 +44,9 @@ public sealed partial class NativeWindow
         bool ready=!_closing && !_appUpdateHandoff;
         F<Button>("QueueDiagnosticsButton").IsEnabled=ready && Q.SelectedItems.Count==1 &&
             Q.SelectedItem is DownloadItem queue && IsVisibleQueueRow(queue) && AppPersistence.ValidUrl(queue.Url);
-        F<Button>("DownloadDiagnosticsButton").IsEnabled=ready && D.SelectedItems.Count==1 && D.SelectedItem is DownloadItem download && AppPersistence.ValidUrl(download.Url);
+        var downloadAction=F<Button>("DownloadDiagnosticsButton");
+        downloadAction.IsEnabled=ready && D.SelectedItems.Count==1 && D.SelectedItem is DownloadItem download && AppPersistence.ValidUrl(download.Url);
+        downloadAction.Visibility=downloadAction.IsEnabled?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
         foreach(var window in _jobDiagnosticWindows.Values)window.RefreshExportAvailability();
     }
     private void OpenJobDiagnostics(DownloadItem row)

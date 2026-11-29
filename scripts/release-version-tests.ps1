@@ -52,6 +52,19 @@ foreach ($old in @($a, $b, $c, $d, $e)) {
         throw "The 3.0.0 baseline must not renumber historical 2.x revision $($old.Sha)."
     }
 }
+$commitH = '2' * 40
+$commitI = '3' * 40
+$v4History = @($majorHistory) + @(
+    [pscustomobject]@{ Sha = $commitH; BaseVersion = '4.0.0' },
+    [pscustomobject]@{ Sha = $commitI; BaseVersion = '4.0.0' }
+)
+$v4 = Get-VdMainReleasePlan -History $v4History -TargetSha $commitH
+$nextV4 = Get-VdMainReleasePlan -History $v4History -TargetSha $commitI
+$previousV3 = Get-VdMainReleasePlan -History $v4History -TargetSha $commitG
+if ($v4.Tag -cne 'v4.0.0' -or $v4.AndroidVersionCode -ne 4000000 -or
+    $nextV4.Tag -cne 'v4.0.1' -or $nextV4.AndroidVersionCode -ne 4000001 -or $previousV3.Tag -cne $nextMajor.Tag) {
+    throw 'The 4.0 release line must start at zero, advance monotonically and preserve prior 3.x slots.'
+}
 $brokenHistory = @(
     $history[0],
     [pscustomobject]@{ Sha = $commitA; BaseVersion = $null },

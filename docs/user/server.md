@@ -56,13 +56,13 @@ ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@server
 
 ## Обновление из веб-интерфейса
 
-Для обновлений из браузера один раз установи службу обновления на VPS с systemd, Python 3, Git, util-linux и Docker Compose v2. Установщик подключается к уже запущенному штатному контейнеру `downloader` проекта `video-downloader`. Дождись завершения скачиваний и передачи файлов. Из корня существующего репозитория на VPS выполни команды с точным тегом опубликованного выпуска, содержащего `install-updater.sh`, вместо `v3.0.N`. [Официальные выпуски](https://github.com/bespalovnikita/video-downloader/releases).
+Для обновлений из браузера один раз установи службу обновления на VPS с systemd, Python 3, Git, util-linux и Docker Compose v2. Установщик подключается к уже запущенному штатному контейнеру `downloader` проекта `video-downloader`. Дождись завершения скачиваний и передачи файлов. Из корня существующего репозитория на VPS выполни команды с точным тегом опубликованного выпуска, содержащего `install-updater.sh`, вместо `v4.0.N`. [Официальные выпуски](https://github.com/bespalovnikita/video-downloader/releases).
 
 ```bash
-git fetch origin tag v3.0.N
-git switch --detach v3.0.N
+git fetch origin tag v4.0.N
+git switch --detach v4.0.N
 cd server
-sudo ./install-updater.sh v3.0.N
+sudo ./install-updater.sh v4.0.N
 ```
 
 Установщик сверяет тег и исходники `server` с опубликованным выпуском. Служба использует прежний `.env`, HTTPS-настройки и том `downloader-data` с очередью и файлами.
