@@ -41,6 +41,7 @@ internal static class RemoteCoordinatorTests
             await SharesQueueAsync(root);
             await KeepsExplicitJobOnServerAsync(root);
             await PicksUpFailedJobWhileRemoteWorkerWaitsAsync(root);
+            await RecoversRemoteFailureUsingLocalWorkerAsync(root);
         }
         finally
         {
@@ -187,6 +188,45 @@ internal static class RemoteCoordinatorTests
         finally
         {
             engine.Stop();
+            remote.Release(waiting);
+            await run.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+    }
+
+    private static async Task RecoversRemoteFailureUsingLocalWorkerAsync(string root)
+    {
+        var data=new AppPersistence(Path.Combine(root,"local-vps-recovery-profile"));
+        var row=Row("vps-local-recovery");
+        var waiting=Row("vps-recovery-other");
+        var options=new DownloadOptions
+        {
+            Output=Path.Combine(root,"output"),Threads="1",Fragments="8",UseHttpChunks=true,
+            RateLimit="5M",FilenameTemplate="%(id)s.%(ext)s",
+            ServerOnlyRows=new HashSet<DownloadItem>{waiting}
+        };
+        var remote=new FixtureClient(data,root,row,Row("unused-collection"),Row("unused-invalid"),failFirstRecovery:true);
+        string executable=Path.Combine(AppContext.BaseDirectory,typeof(RemoteCoordinatorTests).Assembly.GetName().Name+
+            (OperatingSystem.IsWindows()?".exe":""));
+        await using var engine=new DownloadCoordinator(executable,data,options,_=>{},_=>{},null,remote);
+        Require(engine.Add(row),"The original server download must be admitted.");
+        remote.Release(row);
+        var run=engine.RunAsync();
+        try
+        {
+            await UntilAsync(()=>row.CanRecoverVpsFailure,"The original remote download must fail before local recovery.");
+            Require(engine.Add(waiting),"An unrelated VPS job must keep the session open.");
+            Require(engine.TryStartLocalVpsRecovery(row,new LocalVpsRecovery(null,null)),
+                "The active session must accept the local recovery.");
+            await UntilAsync(()=>LocalStarts(root,row)==1,"Recovery must start the source downloader locally.");
+            ReleaseLocal(root,row);
+            await UntilAsync(()=>row.Status=="Completed" && row.AttemptFinished,"The local worker must publish its result.");
+            Require(remote.Starts(row)==1 && remote.Acknowledgements(row)==0 && row.Slot=="T1",
+                "The retained remote assignment must never re-route the explicit local recovery.");
+        }
+        finally
+        {
+            engine.Stop();
+            ReleaseLocal(root,row);
             remote.Release(waiting);
             await run.WaitAsync(TimeSpan.FromSeconds(20));
         }

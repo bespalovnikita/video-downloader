@@ -54,10 +54,85 @@ public sealed partial class NativeWindow
             }
             using var client=new RemoteDownloadClient(connection,_storage,Log);
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await Task.Run(()=>client.ReplayRecoveryRemovalsAsync(deadline.Token),deadline.Token);
             await Task.Run(()=>client.ReplayPickupReceiptsAsync(deadline.Token),deadline.Token);
         }
         catch(Exception error) when(RemoteDownloadClient.IsRemoteFailure(error) || error is UnauthorizedAccessException) { }
         finally { _serverNoticePollRunning=false; }
+    }
+
+    private void AddLocalVpsRecoveryAction(ContextMenu menu,Func<DownloadItem[]> getRows)
+    {
+        var entry=new MenuItem
+        {
+            Header=ErrorMessages.Text("Скачать на ПК и удалить с VPS…","Download on Windows and remove from VPS…"),
+            Visibility=System.Windows.Visibility.Collapsed
+        };
+        menu.Opened+=(_,_)=>
+        {
+            var selected=getRows();
+            bool visible=selected is [ {CanRecoverVpsFailure:true} ];
+            entry.Visibility=visible?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
+            entry.IsEnabled=visible && !QueueItemActionsBlocked() && selected[0].CanResume;
+        };
+        entry.Click+=async(_,_) =>
+        {
+            if(getRows() is [ {CanRecoverVpsFailure:true} row ])await RecoverVpsFailureLocallyAsync(row);
+        };
+        menu.Items.Add(entry);
+    }
+
+    private async Task RecoverVpsFailureLocallyAsync(DownloadItem row)
+    {
+        if(QueueItemActionsBlocked() || !row.CanResume || !SessionState.Queue.Contains(row))return;
+        var expected=SessionState.Coordinator;
+        bool active=expected?.IsRunning==true;
+        long stopVersion=SessionState.StopVersion;
+        var identity=(row.Url,row.ServerRecoveryJobId,row.ServerRecoveryConnectionKey,row.ResumeState);
+        bool StillCurrent()=>!QueueItemActionsBlocked() && row.CanRecoverVpsFailure && row.CanResume &&
+            SessionState.Queue.Contains(row) && SessionState.StopVersion==stopVersion &&
+            (row.Url,row.ServerRecoveryJobId,row.ServerRecoveryConnectionKey,row.ResumeState)==identity &&
+            (active?expected?.IsRunning==true && ReferenceEquals(expected,SessionState.Coordinator):SessionState.Coordinator?.IsRunning!=true);
+        LocalVpsRecovery? recovery=null;
+        await RunQueueItemActionAsync(async()=>
+        {
+            var connection=_savedRemoteDownloadSettings.Connection;
+            string? jobId=identity.ServerRecoveryJobId;
+            if(jobId is not null && (connection is null || !RemoteDownloadJournal.IsJobId(jobId) ||
+                RemoteDownloadJournal.ConnectionKey(connection)!=identity.ServerRecoveryConnectionKey))
+                throw new IOException(ErrorMessages.Text("Подключитесь к исходному VPS, чтобы удалить именно это задание.",
+                    "Connect to the original VPS to remove this exact job."));
+            if(jobId is null && connection is not null)
+            {
+                var journal=new RemoteDownloadJournal(_storage,connection,Log);
+                await Task.Run(()=>journal.Load());
+                jobId=journal.Find(identity.Url)?.JobId;
+            }
+            if(row.ResumeState is not null)await Task.Run(()=>DownloadResumeStore.ValidateForContinuation(row));
+            recovery=new LocalVpsRecovery(connection,jobId);
+        });
+        if(recovery is null || !StillCurrent())return;
+        string message=recovery.JobId is not null
+            ? ErrorMessages.Text("Скачать видео с источника на ПК? Копия на VPS будет удалена после успешного сохранения.",
+                "Download the video from its source on Windows? The VPS copy will be removed after the file is saved.")
+            : ErrorMessages.Text("Скачать видео с источника на ПК? Исходное задание VPS уже недоступно в журнале.",
+                "Download the video from its source on Windows? The original VPS job is absent from the local journal.");
+        if(System.Windows.MessageBox.Show(_window,message,ErrorMessages.Text("Повтор скачивания","Retry download"),
+            System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Question,System.Windows.MessageBoxResult.No)
+            !=System.Windows.MessageBoxResult.Yes || !StillCurrent())return;
+        if(active)
+        {
+            var approved=ConfirmDuplicates([row],false);
+            if(approved?.Contains(row)!=true || !StillCurrent())return;
+            if(SessionState.TryStartLocalVpsRecovery(row,recovery))
+            {
+                UpdateState();SaveCheckpoint();
+            }
+            return;
+        }
+        var options=ReadOptions();
+        options.LocalVpsRecoveries=new Dictionary<DownloadItem,LocalVpsRecovery>{{row,recovery}};
+        await StartWithConfirmationAsync([row],null,preparedOptions:options,allowRemoteDownloads:false);
     }
 
     private void RememberServerDownloadsToReconnect()

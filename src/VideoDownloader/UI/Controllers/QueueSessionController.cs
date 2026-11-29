@@ -185,6 +185,15 @@ internal sealed class QueueSessionController
         _urls.Add(row.Url);_finalStates.Remove(row.Url);row.DeferredToNextStart=false;row.RequeueRequested=false;
         return true;
     }
+    internal bool TryStartLocalVpsRecovery(DownloadItem row,LocalVpsRecovery recovery)
+    {
+        if(Stopping || Coordinator is not { IsRunning: true } coordinator || !Queue.Contains(row) ||
+            !coordinator.TryStartLocalVpsRecovery(row,recovery))return false;
+        _urls.Add(row.Url);_finalStates.Remove(row.Url);
+        row.DeferredToNextStart=false;row.RequeueRequested=false;
+        return true;
+    }
+
     internal bool TryStartRemotePickup(DownloadItem row,string jobId,RemoteDownloadConnection connection)
     {
         if(Stopping || Coordinator is not { IsRunning: true } coordinator || !Queue.Contains(row) ||

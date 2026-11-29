@@ -41,19 +41,25 @@ internal sealed class RemoteDownloadJournal
         File.Delete(path + ".etag");
     }
 
-    internal string PickupReceiptPath(string jobId)
+    internal string PickupReceiptPath(string jobId)=>MarkerPath(jobId,".receipt");
+    internal string RecoveryRemovalPath(string jobId)=>MarkerPath(jobId,".remove");
+
+    private string MarkerPath(string jobId,string extension)
     {
-        string path = Path.ChangeExtension(PartialPath(jobId), ".receipt");
+        string path = Path.ChangeExtension(PartialPath(jobId), extension);
         OwnedFiles.RegularOrAbsent(path);
         return path;
     }
 
-    internal IEnumerable<string> PendingPickupReceipts()
+    internal IEnumerable<string> PendingPickupReceipts()=>PendingMarkers("*.receipt");
+    internal IEnumerable<string> PendingRecoveryRemovals()=>PendingMarkers("*.remove");
+
+    private IEnumerable<string> PendingMarkers(string pattern)
     {
         string transfers = Path.Combine(_directory, "transfers");
         OwnedFiles.NoReparseAncestors(Path.Combine(transfers, "check"));
         if (!Directory.Exists(transfers)) yield break;
-        foreach (string path in Directory.EnumerateFiles(transfers, "*.receipt"))
+        foreach (string path in Directory.EnumerateFiles(transfers, pattern))
         {
             string id = Path.GetFileNameWithoutExtension(path);
             if (!IsJobId(id)) continue;
@@ -146,7 +152,7 @@ internal sealed class RemoteDownloadJournal
     internal static string ConnectionKey(RemoteDownloadConnection connection) =>
         Hash(connection.Address.AbsoluteUri + "\n" + connection.Username);
 
-    private static bool IsJobId(string? value) =>
+    internal static bool IsJobId(string? value) =>
         Guid.TryParseExact(value, "N", out var guid) && value == guid.ToString("N");
 
     private static string Hash(string value) =>

@@ -97,6 +97,7 @@ internal sealed partial class UiScenario
                     Require(queue.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,
                         ErrorMessages.Text("Качнуть через сервер","Download through server"))),
                         "Windows must offer the explicit server command in the queue context menu.");
+                    TestLocalRecoveryVisibility(controller,queue);
                     const string page="""
                         {"jobs":[
                           {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"completed","name":"fixture.mp4","size":1024,"expiresAt":2140000000,"deleteAfter":2140000000},
@@ -217,6 +218,28 @@ internal sealed partial class UiScenario
                 "Disabling shared downloads can preserve the encrypted connection for the next opt-in.");
         }
         finally{reopened.Dispose();restored.Close();}
+    }
+
+    private static void TestLocalRecoveryVisibility(NativeWindow controller,DataGrid grid)
+    {
+        var row=new DownloadItem{Url="https://vps-recovery.invalid/fixture.mp4",AttemptFinished=true,Status="Failed",Slot="T1"};
+        controller.SessionState.AddBatch([row],controller.ReadOptions());
+        grid.SelectedItem=row;
+        var menu=grid.ContextMenu;
+        var action=menu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,
+            ErrorMessages.Text("Скачать на ПК и удалить с VPS…","Download on Windows and remove from VPS…")));
+        bool Shown()
+        {
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            return action.Visibility==Visibility.Visible;
+        }
+        if(Shown())throw new InvalidOperationException("A local download failure must hide the VPS recovery action.");
+        row.Slot="VPS 1";
+        row.Status="Running";
+        if(Shown())throw new InvalidOperationException("A running download must hide the VPS recovery action.");
+        row.Status="Failed";
+        if(!Shown() || !action.IsEnabled)throw new InvalidOperationException("A VPS failure must expose the local recovery action.");
+        controller.SessionState.Forget(row);
     }
 
     private static void TestPlaybackPlaylist(Window owner)

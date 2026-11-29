@@ -16,7 +16,7 @@ public sealed partial class DownloadCoordinator
     private bool RequiresServer(DownloadItem row)=>_options.ServerOnlyRows?.Contains(row)==true;
 
     private static bool RequiresLocalContinuation(DownloadAttempt attempt)=>
-        attempt.Row.ResumeState?.RetainedAfterFailure==true;
+        attempt.LocalVpsRecovery is not null || attempt.Row.ResumeState?.RetainedAfterFailure==true;
 
     // Both queues carry the same attempt. The common claim under
     // _completionGate makes a second token inert once either side starts it.
@@ -110,6 +110,42 @@ public sealed partial class DownloadCoordinator
                 foreach(var attempt in pending)
                     if(!attempt.RemoteQueued && !attempt.Finished.Task.IsCompleted && _remote.Supports(attempt.Row,_options))
                         EnqueueRemote(attempt);
+        }
+    }
+
+    internal bool TryStartLocalVpsRecovery(DownloadItem item,LocalVpsRecovery recovery)
+    {
+        lock(_completionGate)
+        {
+            if(!_runStarted || !_acceptingWork || !IsRunning || _stop.IsCancellationRequested ||
+                !item.CanRecoverVpsFailure || !item.CanResume || item.StageDir.Length>0 && item.ResumeState is null ||
+                item.Path.Length>0 || item.OwnedPaths.Count>0 || item.CleanupPaths.Count>0 ||
+                !Admit(item,resume:true,recovery:recovery))return false;
+            item.RawError="";
+            if(item.ResumeState is null)
+            {item.Progress=0;item.TransferredBytes=0;item.Downloaded="";item.ProgressDetail="";}
+            return true;
+        }
+    }
+
+    private async Task RemoveRecoveredVpsCopyAsync(DownloadItem item,LocalVpsRecovery recovery)
+    {
+        if(recovery is not {Connection:{ } connection,JobId:{ } jobId})return;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        try
+        {
+            if(_options.RemoteConnection==connection && _remote is RemoteDownloadClient active)
+                await active.RemoveRecoveredCopyAsync(jobId,item.Path,deadline.Token).ConfigureAwait(false);
+            else
+            {
+                using var client=new RemoteDownloadClient(connection,_data,_log);
+                await client.RemoveRecoveredCopyAsync(jobId,item.Path,deadline.Token).ConfigureAwait(false);
+            }
+        }
+        catch(Exception error) when(RemoteDownloadClient.IsRemoteFailure(error) || error is UnauthorizedAccessException)
+        {
+            _log(ErrorMessages.Text("Файл сохранён на ПК. Удаление копии с VPS не подтверждено: ",
+                "The file was saved to Windows. VPS removal was not confirmed: ")+error.Message);
         }
     }
 

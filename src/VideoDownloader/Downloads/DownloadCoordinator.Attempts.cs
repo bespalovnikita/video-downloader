@@ -14,6 +14,7 @@ public sealed partial class DownloadCoordinator
         internal bool Finalizing;
         internal bool RemoteQueued;
         internal string? RemotePickupJobId;
+        internal LocalVpsRecovery? LocalVpsRecovery;
         internal bool LocalOnly;
         internal RemoteDownloadArtifact? RemoteArtifact;
     }

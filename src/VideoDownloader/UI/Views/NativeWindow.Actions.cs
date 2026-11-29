@@ -239,6 +239,7 @@ public sealed partial class NativeWindow
         var downloadOnServer=new MenuItem{Header=ErrorMessages.Text("Качнуть через сервер","Download through server")};
         downloadOnServer.Click+=(_,_)=>_ = StartWithConfirmationAsync(SelectedVisibleQueueRows(),null,serverOnly:true);
         queueMenu.Items.Add(downloadOnServer);
+        AddLocalVpsRecoveryAction(queueMenu,SelectedVisibleQueueRows);
         ConfigureOutOfOrderAction(queueMenu);
         var skipSelected=new MenuItem{Header=ErrorMessages.Text("Пропустить выбранные строки","Skip selected rows")};
         skipSelected.Click+=async(_,_)=>await SkipRowsAsync(SelectedVisibleQueueRows());queueMenu.Items.Add(skipSelected);
@@ -299,6 +300,7 @@ public sealed partial class NativeWindow
         var resumeDownloads=new MenuItem{Header=ErrorMessages.Text("Продолжить выбранные загрузки","Resume selected downloads")};
         resumeDownloads.Click+=async(_,_)=>await ResumeRowsAsync(SelectedDownloadRows());downloadMenu.Items.Add(resumeDownloads);
         var resumeFailedDownloads=AddFailedResumeAction(downloadMenu,SelectedDownloadRows);
+        AddLocalVpsRecoveryAction(downloadMenu,SelectedDownloadRows);
         downloadMenu.Opened+=(_,_)=>
         {
             var selected=SelectedDownloadRows();

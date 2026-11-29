@@ -139,6 +139,12 @@ public sealed class DownloadItem : INotifyPropertyChanged
     public bool DeferredToNextStart { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public string? ServerDownloadConnectionKey { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? ServerRecoveryJobId { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string? ServerRecoveryConnectionKey { get; set; }
+    [JsonIgnore] internal bool CanRecoverVpsFailure=>Status=="Failed" && AttemptFinished &&
+        (ServerRecoveryJobId is not null || Slot.StartsWith("VPS ",StringComparison.Ordinal));
     [JsonIgnore] internal bool ServerDownloadRequested => ServerDownloadConnectionKey is not null;
     // An explicit subscription action can prepare a future attempt while the
     // old completed result or retained skipped attempt keeps its ownership.
@@ -177,6 +183,7 @@ public sealed class DownloadOptions : IJsonOnDeserialized
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool PreferAria2c { get; set; }
     [JsonIgnore] internal RemoteDownloadConnection? RemoteConnection { get; set; }
+    [JsonIgnore] internal IReadOnlyDictionary<DownloadItem,LocalVpsRecovery>? LocalVpsRecoveries { get; set; }
     [JsonIgnore] internal bool AllowFreshRemoteDownloads { get; set; } = true;
     [JsonIgnore] internal IReadOnlySet<DownloadItem>? ServerOnlyRows { get; set; }
     [JsonIgnore] internal bool ReconnectServerOnly { get; set; }
