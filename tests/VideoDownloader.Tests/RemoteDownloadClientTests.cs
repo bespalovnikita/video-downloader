@@ -25,6 +25,7 @@ internal static class RemoteDownloadClientTests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await CheckConnectionProbeAsync(deadline.Token);
+            await SubmitSelectedBeforeReceivingAsync(new AppPersistence(Path.Combine(root,"submit-selected")),deadline.Token);
             await CheckAvailabilityAsync(new AppPersistence(Path.Combine(root, "old-server")), deadline.Token);
             await TransferAndReplayReceiptAsync(new AppPersistence(Path.Combine(root, "transfer")), deadline.Token);
             await RefuseChangedTransferAsync(new AppPersistence(Path.Combine(root, "invalid-range")), deadline.Token);
@@ -39,6 +40,35 @@ internal static class RemoteDownloadClientTests
             Console.WriteLine("PASS: authenticated server connection, independent local settings, transfer speed, verified ranges, durable receipts assignment recovery and expiry retries");
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static async Task SubmitSelectedBeforeReceivingAsync(AppPersistence persistence,CancellationToken token)
+    {
+        var row=new DownloadItem{Url=Source};
+        string? job=null;
+        int submissions=0;
+        using var client=Client(persistence,(request,_) =>
+        {
+            string path=PathOf(request);
+            if(path==Capabilities)return Task.FromResult(Json(new {version=1,maxConcurrent=1}));
+            if(request.Method==HttpMethod.Put)
+            {
+                submissions++;
+                job=path;
+                return Task.FromResult(Completed());
+            }
+            Require(request.Method==HttpMethod.Get,"Receiving an already submitted file must use GET.");
+            if(path==job)return Task.FromResult(Completed());
+            Require(path==job+"/file","The receiver must fetch the exact pre-submitted assignment.");
+            return Task.FromResult(FileResponse(Media,HttpStatusCode.OK,Media.Length));
+        });
+        await client.PrepareAsync(token);
+        Require(await client.SubmitSelectedAsync(row,new DownloadOptions(),token) && client.OwnsAssignment(row),
+            "Pre-submission must persist the accepted server assignment before a receive worker needs it.");
+        var result=await client.DownloadAsync(row,new DownloadOptions{ReconnectServerOnly=true},MakeStage(persistence),
+            Resume,_=>{},token);
+        Require(submissions==1 && File.ReadAllBytes(result.MediaPath).SequenceEqual(Media),
+            "Receiving must reuse the accepted assignment without a second submission.");
     }
 
     private static async Task CheckConnectionProbeAsync(CancellationToken token)
