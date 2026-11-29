@@ -63,6 +63,7 @@ internal static class YtDlpOutputParser
         }
         bool diagnostic=line.StartsWith("ERROR:",StringComparison.OrdinalIgnoreCase)
             || line.StartsWith("WARNING:",StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("[download] Got error:",StringComparison.OrdinalIgnoreCase)
             || line.Contains("connection",StringComparison.OrdinalIgnoreCase);
         bool merging=line.Contains("[Merger]",StringComparison.Ordinal);
         bool processing=IsPostprocessing(line);

@@ -54,7 +54,7 @@ internal static class ReviewRegressionTests
                 Console.Error.WriteLine(url.EndsWith("denied",StringComparison.Ordinal)
                     ?"ERROR: HTTP Error 403: Forbidden after connection reset"
                     :url.EndsWith("processing",StringComparison.Ordinal)?"ERROR: Postprocessing: connection reset"
-                    :"ERROR: Remote end closed connection without response");
+                    :"ERROR:\n[download] Got error: HTTP Error 503: Service Unavailable. Giving up after 3 retries");
                 Environment.ExitCode=1;
             }
             return true;

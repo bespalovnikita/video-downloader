@@ -829,7 +829,7 @@ class JobStore:
                         outputs.append(json.loads(line[len(FILE_MARKER):]))
                     except ValueError:
                         raise DownloadError("Движок вернул неверное имя файла.") from None
-                elif line.startswith(("ERROR:", "yt_dlp.utils.YoutubeDLError:")):
+                elif line.startswith(("ERROR:", "yt_dlp.utils.YoutubeDLError:", "[download] Got error:")):
                     last_error = line
                     permanent_error |= bool(PERMANENT_ERROR.search(line))
                     transient_error |= bool(TRANSIENT_ERROR.search(line))

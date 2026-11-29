@@ -574,8 +574,10 @@ class ServerIntegrationTests(unittest.TestCase):
             else:
                 if case == "processing":
                     lines.append('__VD_PROCESSING__')
-                error = "HTTP Error 403: Forbidden; connection reset" if case == "denied" else "Incomplete read"
-                lines.append(f'ERROR: {error}')
+                if case == "denied":
+                    lines.append("ERROR: HTTP Error 403: Forbidden; connection reset")
+                else:
+                    lines.extend(("ERROR:", "[download] Got error: HTTP Error 503: Service Unavailable. Giving up after 3 retries"))
             if case == "cancelled":
                 first_cancelled_transfer.set()
             yield SimpleNamespace(stdout=io.StringIO("\n".join(lines) + "\n"), wait=lambda: 0 if succeeded else 1)
