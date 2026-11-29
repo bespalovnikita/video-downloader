@@ -20,11 +20,10 @@ public sealed partial class NativeWindow
     private void RefreshQueueRecordActions()
     {
         bool idle=!QueueRecordMutationBlocked();
-        F<Button>("ForgetQueueButton").IsEnabled=idle && SelectedVisibleQueueRows().Any(CanForgetQueueRecord);
-        F<Button>("ForgetQueueButton").ToolTip=SessionState.Coordinator?.IsRunning==true
-            ?ErrorMessages.Text("Дождитесь завершения скачивания, чтобы убрать записи, сохранив готовые файлы. Для остановки отдельного задания используйте «Пропустить».",
-                "Wait for downloads to finish before removing entries while keeping published files. Use Skip to stop an individual task.")
-            :ErrorMessages.Text("Убирает только выбранные видимые записи. Готовые файлы и история сохраняются; временные данные пропущенных заданий удаляются после подтверждения.",
+        var forget=F<Button>("ForgetQueueButton");
+        forget.IsEnabled=idle && SelectedVisibleQueueRows().Any(CanForgetQueueRecord);
+        if(forget.IsEnabled)forget.ToolTip=ErrorMessages.Text(
+            "Убирает только выбранные видимые записи. Готовые файлы и история сохраняются; временные данные пропущенных заданий удаляются после подтверждения.",
                 "Removes only selected visible entries. Published files and history are kept; retained temporary data is discarded after confirmation.");
         F<Button>("ClearQueueButton").IsEnabled=idle && SessionState.Queue.Any(row=>row.Status=="Completed");
         F<Button>("ClearAllQueueButton").IsEnabled=idle && SessionState.Queue.Count>0;

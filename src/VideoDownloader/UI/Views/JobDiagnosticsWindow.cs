@@ -147,7 +147,7 @@ internal sealed class JobDiagnosticsWindow:Window
             ToolTip="Скопировать только показанные строки с учётом поиска, попытки и уровня. Вставьте текст в сообщение о проблеме."});
         _export=Named("ExportJobDiagnosticsButton",new Button{Content="Сохранить отчёт в ZIP…",IsEnabled=false,
             ToolTip=ExportPurpose});
-        ToolTipService.SetShowOnDisabled(_export,true);
+        DisabledActionHints.UsePreference(_export);
         var close=Named("CloseJobDiagnosticsButton",new Button{Content="Закрыть"});
         foreach(var button in new[]{_refresh,_copy,_export,close})buttons.Children.Add(button);
         footer.Children.Add(buttons);Grid.SetRow(footer,5);root.Children.Add(footer);Content=root;

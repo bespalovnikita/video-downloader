@@ -114,6 +114,7 @@ public sealed partial class NativeWindow : IDisposable
             new(D,F<DataGridColumn>("DownloadSubscriptionColumn"))];
         InitializeInputFeedback();
         InitializeAdvancedOptions();
+        InitializeDisabledActionHints();
         InitializeRemoteDownloadSettings();
         InitializeQueueItemActions();
         InitializeResetQueueItemActions();
@@ -272,6 +273,7 @@ public sealed partial class NativeWindow : IDisposable
         RefreshSpeedDebugButton();
         RefreshDependencyControls();
         RefreshQueueEmptyState();
+        RefreshDisabledActionHints(running);
         RefreshAdvancedOptionsSummary();
         var scopeHint=T("QueueOptionsScopeHint");
         scopeHint.Visibility=running?Visibility.Visible:Visibility.Collapsed;
@@ -359,6 +361,7 @@ public sealed partial class NativeWindow : IDisposable
         EmbedChapters=Check(K("EmbedChaptersCheck")),Archive=Check(K("ArchiveCheck")),
         Sponsor=Check(K("SponsorCheck")),AudioOnly=Check(K("AudioOnlyCheck")),
         WatchClipboard=Check(K("WatchClipboardCheck")),ShowVideoTitles=Check(K("ShowVideoTitlesCheck")),
+        ShowDisabledActionHints=Check(K("ShowDisabledActionHintsCheck")),
         LogProfile=JournalProfileCatalog.ToId(JournalProfileCatalog.Parse(Pick(C("LogProfileCombo")))),
         QueuePanelWidth=_panelLayout.QueueWidth,PreviewPanelWidth=_panelLayout.PreviewWidth
     };
@@ -383,7 +386,7 @@ public sealed partial class NativeWindow : IDisposable
             ("EmbedChaptersCheck",o.EmbedChapters),("ArchiveCheck",o.Archive),
             ("SponsorCheck",o.Sponsor),("AudioOnlyCheck",o.AudioOnly),("WatchClipboardCheck",o.WatchClipboard),
             ("HttpChunksCheck",o.UseHttpChunks),("PreferAria2cCheck",o.PreferAria2c),
-            ("ShowVideoTitlesCheck",o.ShowVideoTitles)})
+            ("ShowVideoTitlesCheck",o.ShowVideoTitles),("ShowDisabledActionHintsCheck",o.ShowDisabledActionHints)})
             K(name).IsChecked=value;
         RefreshAdvancedOptionsSummary();
         TryReconnectServerDownloads();

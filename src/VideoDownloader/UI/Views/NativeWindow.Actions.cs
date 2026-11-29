@@ -109,12 +109,18 @@ public sealed partial class NativeWindow
         F<Button>("OpenFolderButton").IsEnabled=exists;
         F<Button>("CopyPathButton").IsEnabled=selected!=null && selected.Path.Length>0;
         F<Button>("OpenUrlButton").IsEnabled=selected!=null;
+        var fileMissing=ErrorMessages.Text("Готовый файл ещё не сохранён или больше недоступен.",
+            "The finished file has not been saved or is no longer available.");
+        DisabledActionHints.SetReason(F<Button>("OpenFileButton"),fileMissing);
+        DisabledActionHints.SetReason(F<Button>("OpenFolderButton"),fileMissing);
+        DisabledActionHints.SetReason(F<Button>("CopyPathButton"),ErrorMessages.Text("У загрузки ещё нет сохранённого пути.",
+            "This download has no saved path yet."));
     }
     private static void SetMenuAvailability(MenuItem item,bool available,string unavailableReason,string? purpose=null)
     {
         item.IsEnabled=available;
         item.ToolTip=available?purpose:unavailableReason;
-        ToolTipService.SetShowOnDisabled(item,true);
+        DisabledActionHints.UsePreference(item);
     }
     private string? RetryDownloadUnavailable(DownloadItem row)
     {
@@ -225,11 +231,13 @@ public sealed partial class NativeWindow
     private void SetupContextMenus()
     {
         var queueMenu=new ContextMenu();
+        DisabledActionHints.FollowOwner(queueMenu,_window);
         void QueueAction(string title,Action<DownloadItem> callback)
         {
             var entry=new MenuItem{Header=title};
             entry.Click+=(_,_)=>{if(Q.SelectedItem is DownloadItem row && IsVisibleQueueRow(row))callback(row);};
-            queueMenu.Opened+=(_,_)=>entry.IsEnabled=Q.SelectedItem is DownloadItem row && IsVisibleQueueRow(row);
+            queueMenu.Opened+=(_,_)=>SetMenuAvailability(entry,Q.SelectedItem is DownloadItem row && IsVisibleQueueRow(row),
+                ErrorMessages.Text("Выберите строку в очереди.","Select a row in the queue."));
             queueMenu.Items.Add(entry);
         }
         QueueAction(ErrorMessages.Text("Открыть ссылку","Open URL"),row=>OpenUrl(row.DisplayUrl));
@@ -253,18 +261,29 @@ public sealed partial class NativeWindow
         removeSelected.Click+=async(_,_)=>await RemoveRowsAsync(SelectedVisibleQueueRows());queueMenu.Items.Add(removeSelected);
         queueMenu.Opened+=(_,_)=>
         {
-            bool selected=HasVisibleQueueSelection;
-            downloadSelected.IsEnabled=selected && SessionState.Coordinator?.IsRunning!=true;
-            downloadOnServer.IsEnabled=downloadSelected.IsEnabled && !_startingSession;
-            skipSelected.IsEnabled=!QueueItemActionsBlocked() && SelectedVisibleQueueRows().Any(CanSkipQueueItem);
-            resumeSelected.IsEnabled=!QueueItemActionsBlocked() && SelectedVisibleQueueRows().Any(CanContinueQueueItem);
-            resumeFailed.IsEnabled=!QueueItemActionsBlocked() && SelectedVisibleQueueRows().Any(CanResumeFailedQueueItem);
-            removeSelected.IsEnabled=selected;
-            forgetSelected.IsEnabled=!QueueRecordMutationBlocked() && SelectedVisibleQueueRows().Any(CanForgetQueueRecord);
+            var rows=SelectedVisibleQueueRows();
+            bool selected=rows.Length>0;
+            bool idle=SessionState.Coordinator?.IsRunning!=true && !_startingSession;
+            string select=ErrorMessages.Text("Выберите строки в очереди.","Select rows in the queue.");
+            string? blocked=QueueActionBlockHint();
+            string startReason=blocked??(!idle?WaitForDownloadSessionHint:select);
+            SetMenuAvailability(downloadSelected,selected && SessionState.Coordinator?.IsRunning!=true,startReason);
+            SetMenuAvailability(downloadOnServer,selected && idle,startReason);
+            SetMenuAvailability(skipSelected,!QueueItemActionsBlocked() && rows.Any(CanSkipQueueItem),
+                blocked??ErrorMessages.Text("Выберите незавершённое задание.","Select an unfinished job."));
+            SetMenuAvailability(resumeSelected,!QueueItemActionsBlocked() && rows.Any(CanContinueQueueItem),
+                blocked??ErrorMessages.Text("Выберите пропущенное задание.","Select a skipped job."));
+            SetMenuAvailability(resumeFailed,!QueueItemActionsBlocked() && rows.Any(CanResumeFailedQueueItem),
+                blocked??ErrorMessages.Text("Выберите задание с ошибкой и сохранённым частичным файлом.",
+                    "Select a failed job with a retained partial file."));
+            SetMenuAvailability(removeSelected,selected,select);
+            SetMenuAvailability(forgetSelected,!QueueRecordMutationBlocked() && rows.Any(CanForgetQueueRecord),
+                blocked??(!idle?WaitForDownloadSessionHint:selected?CleanupRequiredHint:select));
         };
         Q.ContextMenu=queueMenu;
 
         var downloadMenu=new ContextMenu();
+        DisabledActionHints.FollowOwner(downloadMenu,_window);
         // An external move/delete may leave Path unchanged. Refresh its
         // availability when requested instead of polling disk on every tick.
         downloadMenu.Opened+=(_,_)=>SetDownloadActions();
