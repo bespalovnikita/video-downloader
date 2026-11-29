@@ -68,6 +68,9 @@ internal sealed partial class UiScenario
                 var save=Control<Button>(initial,"SaveRemoteDownloadSettingsButton");
                 var check=Control<Button>(initial,"CheckRemoteDownloadConnectionButton");
                 var status=Control<TextBlock>(initial,"RemoteDownloadSettingsStatus");
+                Require(Control<Button>(initial,"OpenRemoteQueueButton").IsVisible &&
+                    !Control<Expander>(initial,"RemoteDownloadSettingsExpander").IsExpanded,
+                    "The queue manager must be visible without expanding connection credentials.");
                 Require(option.IsVisible && option.IsChecked==false && !File.Exists(settingsFile),
                     "A new profile must show the unchecked opt-in without creating a server settings file.");
                 option.IsChecked=true;
@@ -118,20 +121,24 @@ internal sealed partial class UiScenario
                         {
                             if(grid.Items.Count==3)
                             {
+                                grid.SelectedItems.Clear();
+                                var toolbar=panel.Children.OfType<WrapPanel>().Single(candidate=>DockPanel.GetDock(candidate)==Dock.Top);
+                                var actions=panel.Children.OfType<WrapPanel>().Single(candidate=>DockPanel.GetDock(candidate)==Dock.Bottom);
+                                bool hiddenWithoutSelection=actions.Visibility==Visibility.Collapsed;
                                 grid.SelectedIndex=0;
-                                var toolbar=panel.Children.OfType<WrapPanel>().Single();
-                                var play=toolbar.Children.OfType<Button>().Single(button=>
+                                var play=actions.Children.OfType<Button>().Single(button=>
                                     Equals(button.Content,ErrorMessages.Text("Воспроизвести","Play")));
                                 bool canPlayReadyFile=play.IsEnabled;
                                 grid.SelectedItems.Clear();
                                 grid.SelectedItems.Add(grid.Items[0]);
                                 grid.SelectedItems.Add(grid.Items[1]);
                                 grid.SelectedItems.Add(grid.Items[2]);
-                                foundFile=canPlayReadyFile && play.IsEnabled && toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
+                                foundFile=hiddenWithoutSelection && actions.Visibility==Visibility.Visible && canPlayReadyFile && play.IsEnabled &&
+                                    actions.Children.OfType<Button>().Any(button=>button.IsEnabled &&
                                     Equals(button.Content,ErrorMessages.Text("Забрать сейчас","Get now"))) &&
                                     toolbar.Children.OfType<CheckBox>().Any(filter=>Equals(filter.Content,
                                         ErrorMessages.Text("Уже получено на ПК","Already received on Windows"))) &&
-                                    toolbar.Children.OfType<Button>().Any(button=>button.IsEnabled &&
+                                    actions.Children.OfType<Button>().Any(button=>button.IsEnabled &&
                                         Equals(button.Content,ErrorMessages.Text("Удалить выбранные…","Delete selected…")));
                             }
                             if(foundFile || DateTime.UtcNow>=openUntil)

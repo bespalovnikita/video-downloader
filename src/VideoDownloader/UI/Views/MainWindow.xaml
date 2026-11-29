@@ -478,10 +478,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <StackPanel>
-                <TextBlock Text="Video Downloader" FontSize="24" FontWeight="Bold"/>
-                <TextBlock Text="Скачивайте видео и аудио в выбранную папку" Foreground="{DynamicResource MutedBrush}"/>
-            </StackPanel>
+            <TextBlock Text="Video Downloader" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="HeaderStats" Text="0 активных · 0 МБ/с · 0/0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
@@ -565,34 +562,39 @@
                       <TextBlock x:Name="InputFeedbackText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{DynamicResource InterruptedStateBrush}" Margin="3,3,3,0"/>
                     </StackPanel>
 
-                    <Expander x:Name="QueueMoreActionsExpander" Grid.Row="3" IsExpanded="False" Margin="0,0,0,6">
-                      <Expander.Header><WrapPanel>
-                        <TextBlock Text="Ещё" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                        <Button x:Name="ForgetQueueButton" Content="Убрать из очереди" Padding="8,4"/>
-                        <Button x:Name="SubscriptionsButton" Content="Подписки" Padding="8,4" ToolTip="Проверки каналов и плейлистов, расписание, новые материалы и исходный набор"/>
-                      </WrapPanel></Expander.Header>
-                       <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"><StackPanel><WrapPanel>
-                        <Button x:Name="OpenListButton" Content="Открыть список"/>
-                        <Button x:Name="PortableQueueButton" Content="Перенос очереди" ToolTip="Скопировать очередь или сохранить её для другого клиента Windows / Android"/>
-                        <Button x:Name="RemoveQueueButton" Content="Удалить загрузки и файлы…"/>
-                        <Button x:Name="ClearAllQueueButton" Content="Очистить очередь…"/>
-                        <Button x:Name="SkipQueueItemsButton" Content="Пропустить выбранные" IsEnabled="False"/>
-                        <Button x:Name="ResumeQueueItemsButton" Content="Продолжить выбранные" IsEnabled="False"/>
-                        <Button x:Name="ResetQueueItemsButton" Content="Сбросить и скачать заново…" IsEnabled="False"/>
-                        <Button x:Name="QueueDiagnosticsButton" Content="Диагностика…" IsEnabled="False"
-                                ToolTip="События, попытки и диагностический пакет одной выбранной строки"/>
-                        <Button x:Name="ClearQueueButton" Content="Убрать завершённые"/>
-                        <Button x:Name="MoveUpButton" AutomationProperties.Name="Поднять выбранную строку" Content="↑"/>
-                        <Button x:Name="MoveDownButton" AutomationProperties.Name="Опустить выбранную строку" Content="↓"/>
-                        <Button x:Name="RetryFailedButton" Content="Повторить ошибки" Background="{DynamicResource WarnBrush}" Foreground="{DynamicResource OnWarnBrush}" IsEnabled="False"/>
-                        <Button x:Name="OpenOutputDirectoryButton" Content="📂 Открыть папку загрузок" ToolTip="Открыть настроенную папку назначения в Проводнике"/>
-                       </WrapPanel>
-                        <CheckBox x:Name="ShowVideoTitlesCheck" Content="Показывать названия видео вместо URL" IsChecked="True" ToolTip="URL остаётся доступен второй строкой, в подсказке и меню строки."/>
-                        <CheckBox x:Name="WatchClipboardCheck" Content="Следить за буфером обмена и добавлять ссылки"/>
-                        <TextBlock x:Name="MainSubscriptionScheduleStatusText" Text="Проверки по расписанию выключены."
-                                   TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,4,0,0"/>
-                       </StackPanel></ScrollViewer>
-                    </Expander>
+                    <Grid Grid.Row="3" Margin="0,0,0,6">
+                        <Expander x:Name="QueueMoreActionsExpander" Header="Ещё действия" IsExpanded="False">
+                            <ScrollViewer MaxHeight="190" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="8,0,6,0">
+                                    <TextBlock Text="Файлы и перенос" Style="{StaticResource MutedText}" Margin="0,5,0,2"/>
+                                    <WrapPanel>
+                                        <Button x:Name="OpenListButton" Content="Открыть список"/>
+                                        <Button x:Name="PortableQueueButton" Content="Перенос очереди" ToolTip="Скопировать очередь или сохранить её для другого клиента Windows / Android"/>
+                                        <Button x:Name="OpenOutputDirectoryButton" Content="📂 Открыть папку загрузок" ToolTip="Открыть настроенную папку назначения в Проводнике"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Выбранные задания" Style="{StaticResource MutedText}" Margin="0,5,0,2"/>
+                                    <WrapPanel>
+                                        <Button x:Name="MoveUpButton" AutomationProperties.Name="Поднять выбранную строку" Content="↑"/>
+                                        <Button x:Name="MoveDownButton" AutomationProperties.Name="Опустить выбранную строку" Content="↓"/>
+                                        <Button x:Name="SkipQueueItemsButton" Content="Пропустить выбранные" IsEnabled="False"/>
+                                        <Button x:Name="ResumeQueueItemsButton" Content="Продолжить выбранные" IsEnabled="False"/>
+                                        <Button x:Name="ResetQueueItemsButton" Content="Сбросить и скачать заново…" IsEnabled="False"/>
+                                        <Button x:Name="QueueDiagnosticsButton" Content="Диагностика…" IsEnabled="False" ToolTip="События, попытки и диагностический пакет одной выбранной строки"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Обслуживание очереди" Style="{StaticResource MutedText}" Margin="0,5,0,2"/>
+                                    <WrapPanel>
+                                        <Button x:Name="RetryFailedButton" Content="Повторить ошибки" Background="{DynamicResource WarnBrush}" Foreground="{DynamicResource OnWarnBrush}" IsEnabled="False"/>
+                                        <Button x:Name="ForgetQueueButton" Content="Убрать из очереди" Padding="8,4"/>
+                                        <Button x:Name="ClearQueueButton" Content="Убрать завершённые"/>
+                                        <Button x:Name="ClearAllQueueButton" Content="Очистить очередь…"/>
+                                        <Button x:Name="RemoveQueueButton" Content="Удалить загрузки и файлы…"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="MainSubscriptionScheduleStatusText" Text="Проверки по расписанию выключены." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Expander>
+                        <Button x:Name="SubscriptionsButton" Content="Подписки" Padding="8,4" ToolTip="Проверки каналов и плейлистов, расписание, новые материалы и исходный набор" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                    </Grid>
 
                     <StackPanel Grid.Row="4" Margin="0,0,0,6">
                         <StackPanel x:Name="QueueFilterPanel" Visibility="Collapsed">
@@ -685,7 +687,7 @@
                         </DataGrid.Columns>
                     </DataGrid>
 
-                    <WrapPanel Grid.Row="2" Margin="0,9,0,9">
+                    <WrapPanel x:Name="DownloadSelectedActions" Grid.Row="2" Margin="0,9,0,9" Visibility="Collapsed">
                         <Button x:Name="OpenFileButton" Content="Открыть файл"/>
                         <Button x:Name="OpenFolderButton" Content="Показать в папке"/>
                         <Button x:Name="CopyPathButton" Content="Копировать путь"/>
@@ -792,9 +794,8 @@
                     </TabItem>
                     <TabItem x:Name="QueueOptionsTab" Header="Очередь" ToolTip="Общие параметры следующего запуска">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,0,0"><StackPanel>
-                            <TextBlock Text="Параметры очереди" Style="{StaticResource SectionTitle}"/>
-                            <TextBlock x:Name="QueueOptionsScopeHint" Text="Общие параметры следующего запуска. Параметры отдельного видео задаются на вкладке «Видео»."
-                                       TextWrapping="Wrap" Style="{StaticResource MutedText}" Margin="0,0,0,10"/>
+                            <TextBlock x:Name="QueueOptionsScopeHint" Visibility="Collapsed" TextWrapping="Wrap"
+                                       Style="{StaticResource MutedText}" Margin="0,0,0,8"/>
                         <TextBlock Text="Папка загрузок" Style="{StaticResource MutedText}"/>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
@@ -843,6 +844,8 @@
                             <ComboBox x:Name="ContainerCombo" AutomationProperties.Name="Контейнер файла"/>
                         </StackPanel>
 
+                        <Button x:Name="OpenRemoteQueueButton" Content="Серверная очередь…"
+                                HorizontalAlignment="Left" Margin="0,8,0,4" ToolTip="Просмотреть, получить и воспроизвести файлы на VPS"/>
                         <CheckBox x:Name="RemoteDownloadsEnabledCheck" Content="Разделить закачку с сервером" IsChecked="False"/>
                         <Expander x:Name="RemoteDownloadSettingsExpander" Header="Подключение к серверу"
                                   AutomationProperties.Name="Подключение к серверу" IsExpanded="False" Margin="0,2,0,6">
@@ -864,10 +867,15 @@
                                     <Button x:Name="CheckRemoteDownloadConnectionButton" Content="Проверить подключение" Margin="0,0,6,4"/>
                                     <Button x:Name="SaveRemoteDownloadSettingsButton" Content="Сохранить настройки сервера" Margin="0,0,0,4"/>
                                 </WrapPanel>
-                                <Button x:Name="OpenRemoteQueueButton" Content="Файловый менеджер серверной очереди…"
-                                        HorizontalAlignment="Left" Margin="0,0,0,4"/>
                                 <TextBlock x:Name="RemoteDownloadSettingsStatus" Style="{StaticResource MutedText}"
                                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander Header="Отображение и буфер обмена" Margin="0,4" IsExpanded="False">
+                            <StackPanel Margin="8">
+                                <CheckBox x:Name="ShowVideoTitlesCheck" Content="Показывать названия видео вместо URL" IsChecked="True" ToolTip="URL остаётся доступен второй строкой, в подсказке и меню строки."/>
+                                <CheckBox x:Name="WatchClipboardCheck" Content="Следить за буфером обмена и добавлять ссылки"/>
                             </StackPanel>
                         </Expander>
 

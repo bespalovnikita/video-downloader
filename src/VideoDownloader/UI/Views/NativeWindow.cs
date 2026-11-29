@@ -273,11 +273,10 @@ public sealed partial class NativeWindow : IDisposable
         RefreshDependencyControls();
         RefreshQueueEmptyState();
         RefreshAdvancedOptionsSummary();
-        T("QueueOptionsScopeHint").Text=running
-            ? ErrorMessages.Text("Параметры относятся ко всей очереди. Изменения применятся при следующем запуске; текущие загрузки продолжатся с прежними настройками.",
-                "These settings apply to the whole queue. Changes take effect on the next start; current downloads keep their existing settings.")
-            : ErrorMessages.Text("Параметры применятся ко всей очереди при запуске. Для отдельного видео используй «Формат и фрагмент…».",
-                "These settings apply to the whole queue when started. Use Format and fragment for an individual video.");
+        var scopeHint=T("QueueOptionsScopeHint");
+        scopeHint.Visibility=running?Visibility.Visible:Visibility.Collapsed;
+        scopeHint.Text=ErrorMessages.Text("Изменения применятся при следующем запуске очереди.",
+            "Changes apply the next time the queue starts.");
         if(restoreSessionFocus)
             (F<Button>("StartButton").IsEnabled?F<Button>("StartButton"):F<Button>("TrayButton")).Focus();
     }

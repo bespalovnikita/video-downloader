@@ -89,6 +89,9 @@ public sealed partial class NativeWindow
     {
         if(_disposed)return;
         bool available=CanStartDependencyOperation();
+        F<Border>("ReadinessCard").Visibility=_dependencyReadiness?.Ready==true && !_dependencyOperationRunning &&
+            !_dependencyInspectionRunning && _dependencyInspectionError.Length==0 && _dependencyOutcome.Length==0
+            ?Visibility.Collapsed:Visibility.Visible;
         foreach(string name in new[]{"InstallFfmpegButton","UpdateYtDlpButton","ReadinessInstallButton"})
             F<Button>(name).IsEnabled=available;
         foreach(string name in new[]{"RefreshDepsButton","ReadinessRefreshButton"})

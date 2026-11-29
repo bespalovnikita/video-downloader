@@ -11,12 +11,15 @@ public sealed partial class NativeWindow
 
     private void OpenRemoteQueueManager()
     {
-        if (_disposed || _closing || _appUpdateHandoff || RejectProfileBackupMutation()) return;
+        if (_disposed || _closing || _appUpdateHandoff || _remoteDownloadConnectionCheck is not null ||
+            _remoteDownloadSettingsWrite is not null || RejectProfileBackupMutation()) return;
         RemoteDownloadConnection connection;
         try { connection = CaptureRemoteDownloadConnection(F<PasswordBox>("RemoteDownloadPasswordBox").Password); }
         catch (ArgumentException error)
         {
+            F<Expander>("RemoteDownloadSettingsExpander").IsExpanded=true;
             T("RemoteDownloadSettingsStatus").Text = ErrorMessages.ForException(error);
+            B("RemoteDownloadAddressBox").Focus();
             return;
         }
 
@@ -31,6 +34,7 @@ public sealed partial class NativeWindow
 
         var panel = new DockPanel { Margin = new Thickness(16) };
         var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var selectionActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var refresh = new Button { Content = ErrorMessages.Text("Обновить", "Refresh") };
         var first = new Button { Content = ErrorMessages.Text("К началу", "First page"), IsEnabled = false };
         var next = new Button { Content = ErrorMessages.Text("Далее", "Next page"), IsEnabled = false };
@@ -40,10 +44,15 @@ public sealed partial class NativeWindow
         var pickup = new Button { Content = ErrorMessages.Text("Забрать сейчас", "Get now") };
         var receivedOnly = new CheckBox { Content = ErrorMessages.Text("Уже получено на ПК", "Already received on Windows"),
             Margin = new Thickness(6, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { refresh, first, next, prioritize, pickup, play, remove })
+        foreach (var button in new[] { refresh, first, next })
         {
             button.Margin = new Thickness(0, 0, 6, 4);
             toolbar.Children.Add(button);
+        }
+        foreach (var button in new[] { pickup, play, prioritize, remove })
+        {
+            button.Margin = new Thickness(0, 0, 6, 4);
+            selectionActions.Children.Add(button);
         }
         toolbar.Children.Add(receivedOnly);
         DockPanel.SetDock(toolbar, Dock.Top);
@@ -55,6 +64,8 @@ public sealed partial class NativeWindow
         };
         DockPanel.SetDock(feedback, Dock.Bottom);
         panel.Children.Add(feedback);
+        DockPanel.SetDock(selectionActions,Dock.Bottom);
+        panel.Children.Add(selectionActions);
         var grid = new DataGrid
         {
             AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, CanUserSortColumns = false,
@@ -95,8 +106,12 @@ public sealed partial class NativeWindow
                 : ErrorMessages.Text("Удалить с VPS…", "Delete from VPS…");
             remove.IsEnabled = !busy && rows.Length > 0;
             prioritize.IsEnabled = !busy && selected?.Item.State == "queued";
-            pickup.IsEnabled = !busy && rows.Any(row => row.HasFile) && PickupAvailable();
-            play.IsEnabled = !busy && rows.Any(row=>row.HasFile);
+            bool hasFile = rows.Any(row=>row.HasFile);
+            pickup.IsEnabled = !busy && hasFile && PickupAvailable();
+            play.IsEnabled = !busy && hasFile;
+            selectionActions.Visibility=rows.Length>0?Visibility.Visible:Visibility.Collapsed;
+            prioritize.Visibility=selected?.Item.State=="queued"?Visibility.Visible:Visibility.Collapsed;
+            pickup.Visibility=play.Visibility=hasFile?Visibility.Visible:Visibility.Collapsed;
             receivedOnly.IsEnabled = !busy;
             refresh.IsEnabled = !busy;
             first.IsEnabled = !busy && current is not null;
