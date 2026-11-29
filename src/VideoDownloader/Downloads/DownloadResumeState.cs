@@ -204,7 +204,7 @@ internal static class DownloadResumeStore
     internal static bool HasPartialMedia(DownloadItem row)
     {
         Validate(row);
-        return Directory.EnumerateFiles(row.StageDir,"*",SearchOption.TopDirectoryOnly)
+        return Directory.EnumerateFiles(row.StageDir,"*",SearchOption.AllDirectories)
             .Any(path=>path.EndsWith(".part",StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length>0);
     }
 

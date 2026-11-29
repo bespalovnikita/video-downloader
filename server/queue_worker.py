@@ -793,8 +793,6 @@ class JobStore:
                         elif formats:
                             continue
                         current = min(99, int(sample))
-                        if retained_formats:
-                            current = max(current, min(99, int(retained_progress)))
                         if current != progress:
                             with self._lock, self._db:
                                 self._db.execute(f"""

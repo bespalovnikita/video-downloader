@@ -502,9 +502,11 @@ internal static class ReviewRegressionTests
                 {
                     var data=new AppPersistence(Path.Combine(directory,name,"profile"));
                     var row=new DownloadItem{Url=FixtureBase+"late-transfer-"+name};
+                    var options=Options(Path.Combine(directory,name));
+                    if(name=="recover")options.FilenameTemplate="nested/%(title)s.%(ext)s";
                     int retries=0;
                     bool progressKept=true;
-                    await using var coordinator=new DownloadCoordinator(TestExecutable(),data,Options(Path.Combine(directory,name)),item=>
+                    await using var coordinator=new DownloadCoordinator(TestExecutable(),data,options,item=>
                     {
                         if(item.State is ("Retrying" or "Starting") && retries>0 && name is ("recover" or "exhausted"))
                             progressKept&=item.Progress>89;
