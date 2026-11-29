@@ -39,6 +39,7 @@ internal static class RemoteCoordinatorTests
         try
         {
             await SharesQueueAsync(root);
+            await SubmitsWholeSelectionBeforeFreeingWorkerAsync(root);
             await KeepsExplicitJobOnServerAsync(root);
             await PicksUpFailedJobWhileRemoteWorkerWaitsAsync(root);
             await RecoversRemoteFailureUsingLocalWorkerAsync(root);
@@ -133,6 +134,37 @@ internal static class RemoteCoordinatorTests
                 remote.Release(row);
             }
             await run.WaitAsync(TimeSpan.FromSeconds(25));
+        }
+    }
+
+    private static async Task SubmitsWholeSelectionBeforeFreeingWorkerAsync(string root)
+    {
+        var data=new AppPersistence(Path.Combine(root,"selection-profile"));
+        var rows=Enumerable.Range(0,6).Select(index=>Row($"selected-{index}")).ToArray();
+        var options=new DownloadOptions
+        {
+            Output=Path.Combine(root,"output"),Threads="1",AllowFreshRemoteDownloads=false,
+            ServerOnlyRows=rows.ToHashSet()
+        };
+        var remote=new FixtureClient(data,root,Row("unused-owned"),Row("unused-collection"),Row("unused-invalid"),
+            recordSelection:true);
+        await using var engine=new DownloadCoordinator("must-not-start.exe",data,options,_=>{},_=>{},null,remote);
+        foreach(var row in rows)Require(engine.Add(row),"Every selected row must be admitted.");
+        var run=engine.RunAsync();
+        try
+        {
+            await UntilAsync(()=>remote.Submitted.Count==rows.Length && remote.Starts(rows[0])==1,
+                "All selected rows must reach the VPS even while the only Windows receive worker is occupied.");
+            Require(remote.Submitted.SequenceEqual(rows) && rows.Skip(1).All(row=>remote.Starts(row)==0),
+                "Submission must preserve queue order and run independently of receive slots.");
+            Require(await engine.SkipAsync(rows[4]),"A submitted row waiting for a receive worker must be skippable.");
+            Require(remote.Cancelled.Contains(rows[4]),"Skipping the queued Windows row must cancel its VPS assignment.");
+        }
+        finally
+        {
+            engine.Stop();
+            foreach(var row in rows)remote.Release(row);
+            await run.WaitAsync(TimeSpan.FromSeconds(20));
         }
     }
 
@@ -233,7 +265,7 @@ internal static class RemoteCoordinatorTests
     }
 
     private sealed class FixtureClient(AppPersistence data,string root,DownloadItem recovered,DownloadItem collection,DownloadItem invalid,
-        bool failFirstRecovery=false) :IRemoteDownloadClient
+        bool failFirstRecovery=false,bool recordSelection=false) :IRemoteDownloadClient
     {
         private readonly ConcurrentDictionary<DownloadItem,TaskCompletionSource> _gates=new();
         private readonly ConcurrentDictionary<DownloadItem,int> _starts=new();
@@ -244,7 +276,19 @@ internal static class RemoteCoordinatorTests
         private int _active,_peak;
 
         internal const string RecoveryId="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        public int MaxConcurrent=>failFirstRecovery?1:4;
+        public int MaxConcurrent=>failFirstRecovery || recordSelection?1:4;
+        internal ConcurrentQueue<DownloadItem> Submitted{get;}=new();
+        internal ConcurrentQueue<DownloadItem> Cancelled{get;}=new();
+        public Task<bool> SubmitSelectedAsync(DownloadItem row,DownloadOptions options,CancellationToken token)
+        {
+            if(recordSelection)Submitted.Enqueue(row);
+            return Task.FromResult(recordSelection);
+        }
+        public Task CancelSelectedSubmissionAsync(DownloadItem row)
+        {
+            if(recordSelection)Cancelled.Enqueue(row);
+            return Task.CompletedTask;
+        }
         internal int Active=>Volatile.Read(ref _active);
         internal int Peak=>Volatile.Read(ref _peak);
         public bool IsAvailable=>_prepared;

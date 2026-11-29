@@ -13,6 +13,8 @@ public sealed partial class DownloadCoordinator
         internal bool Publishing;
         internal bool Finalizing;
         internal bool RemoteQueued;
+        internal TaskCompletionSource<RemoteSubmission>? ServerSubmission;
+        internal volatile bool ServerSubmissionStarted;
         internal string? RemotePickupJobId;
         internal LocalVpsRecovery? LocalVpsRecovery;
         internal bool LocalOnly;
@@ -47,7 +49,17 @@ public sealed partial class DownloadCoordinator
             item.ServerDownloadConnectionKey=null;
             joined=attempt.Finished.Task;
             attempt.Stop.Cancel();
-            if(!attempt.Started)FinishQueuedAttempt(attempt,true);
+            if(!attempt.Started && attempt.ServerSubmissionStarted)
+            {
+                attempt.Started=true;
+                _queuedCleanups.Add(Task.Run(async()=>
+                {
+                    await CancelSubmittedAttemptAsync(attempt).ConfigureAwait(false);
+                    lock(_completionGate)FinishQueuedAttempt(attempt,true);
+                    _changed(item);
+                }));
+            }
+            else if(!attempt.Started)FinishQueuedAttempt(attempt,true);
             else item.State="Skipping";
         }
         _changed(item);

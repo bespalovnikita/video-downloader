@@ -12,6 +12,8 @@ public sealed partial class DownloadCoordinator
     private List<DownloadAttempt>? _unroutedRemote;
     private volatile bool _remoteReady;
     private bool _preservingRemoteAssignments;
+    private Task _serverSubmission=Task.CompletedTask;
+    private sealed record RemoteSubmission(bool Submitted,Exception? Error=null);
 
     private bool RequiresServer(DownloadItem row)=>_options.ServerOnlyRows?.Contains(row)==true;
 
@@ -98,8 +100,18 @@ public sealed partial class DownloadCoordinator
             var pending=_unroutedRemote!;
             _unroutedRemote=null;
             if(!_acceptingWork)return;
+            var selected=new List<DownloadAttempt>();
             foreach(var attempt in pending)
-                if(RequiresServer(attempt.Row) && !attempt.Finished.Task.IsCompleted)EnqueueRemote(attempt);
+            {
+                if(!RequiresServer(attempt.Row) || attempt.Finished.Task.IsCompleted)continue;
+                if(prepared && _remote.IsAvailable && !_options.ReconnectServerOnly)
+                {
+                    attempt.ServerSubmission=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    selected.Add(attempt);
+                }
+                EnqueueRemote(attempt);
+            }
+            if(selected.Count>0)_serverSubmission=Task.Run(()=>SubmitSelectedBatchAsync(selected));
             _remoteReady=prepared || pending.Any(attempt=>RequiresServer(attempt.Row));
             if(!prepared)return;
             // Reclaim existing server results before submitting fresh work:
@@ -111,6 +123,50 @@ public sealed partial class DownloadCoordinator
                     if(!attempt.RemoteQueued && !attempt.Finished.Task.IsCompleted && _remote.Supports(attempt.Row,_options))
                         EnqueueRemote(attempt);
         }
+    }
+
+    private async Task SubmitSelectedBatchAsync(IReadOnlyList<DownloadAttempt> selected)
+    {
+        foreach(var attempt in selected)
+        {
+            var completion=attempt.ServerSubmission!;
+            CancellationToken token;
+            lock(_completionGate)
+            {
+                if(attempt.Finished.Task.IsCompleted || attempt.Stop.IsCancellationRequested)
+                {
+                    completion.TrySetResult(new(false));
+                    continue;
+                }
+                attempt.ServerSubmissionStarted=true;
+                token=attempt.Stop.Token;
+            }
+            RemoteSubmission result;
+            try
+            {
+                bool submitted=await _remote!.SubmitSelectedAsync(attempt.Row,_options,token).ConfigureAwait(false);
+                if(submitted && !token.IsCancellationRequested)
+                {
+                    attempt.Row.ProgressDetail=ErrorMessages.Text("В очереди на сервере","Queued on the server");
+                    _changed(attempt.Row);
+                }
+                result=new(submitted);
+            }
+            catch(Exception error){result=new(false,error);}
+            completion.TrySetResult(result);
+        }
+    }
+
+    private async Task CancelSubmittedAttemptAsync(DownloadAttempt attempt)
+    {
+        if(!attempt.ServerSubmissionStarted ||
+            _preservingRemoteAssignments && attempt.Reason==AttemptStopReason.None && attempt.Row.ServerDownloadRequested)return;
+        try
+        {
+            await attempt.ServerSubmission!.Task.ConfigureAwait(false);
+            await _remote!.CancelSelectedSubmissionAsync(attempt.Row).ConfigureAwait(false);
+        }
+        catch(Exception error){_log("Server queue cancellation failed: "+error.Message);}
     }
 
     internal bool TryStartLocalVpsRecovery(DownloadItem item,LocalVpsRecovery recovery)
@@ -185,7 +241,7 @@ public sealed partial class DownloadCoordinator
         _remoteQueue?.Writer.TryComplete();
     }
 
-    private async Task<DownloadResult> DownloadRemoteAsync(DownloadItem item,DownloadAttempt owner)
+    private async Task<DownloadResult> DownloadRemoteAsync(DownloadItem item,DownloadAttempt owner,bool submitted)
     {
         CancellationToken token=owner.Stop.Token;
         string outputRoot=_outputRoots[item.Url];
@@ -205,11 +261,11 @@ public sealed partial class DownloadCoordinator
             ReportRemoteProgress(item,new(RemoteDownloadStage.Waiting,0,0,0));
             await _pause.WaitForResumeAsync(token).ConfigureAwait(false);
             var options=_options;
-            if(owner.RemotePickupJobId is { } pickupJobId)
+            if(owner.RemotePickupJobId is not null || submitted)
             {
                 options=_options.Snapshot();
                 options.ReconnectServerOnly=true;
-                options.RemotePickupJobId=pickupJobId;
+                options.RemotePickupJobId=owner.RemotePickupJobId;
             }
             var artifact=await _remote!.DownloadAsync(item,options,stage,_pause.WaitForResumeAsync,
                 progress=>{if(!token.IsCancellationRequested)ReportRemoteProgress(item,progress);},token).ConfigureAwait(false);
@@ -238,6 +294,7 @@ public sealed partial class DownloadCoordinator
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested)
         {
+            await CancelSubmittedAttemptAsync(owner).ConfigureAwait(false);
             return new(false,true,"",[],"",item.TransferredBytes);
         }
         finally

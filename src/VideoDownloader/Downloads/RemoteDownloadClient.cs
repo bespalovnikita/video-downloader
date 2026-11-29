@@ -16,6 +16,8 @@ internal interface IRemoteDownloadClient : IDisposable
     bool Supports(DownloadItem row, DownloadOptions options);
     bool OwnsAssignment(DownloadItem row);
     bool OwnsAssignment(DownloadItem row,string jobId) => false;
+    Task<bool> SubmitSelectedAsync(DownloadItem row,DownloadOptions options,CancellationToken token)=>Task.FromResult(false);
+    Task CancelSelectedSubmissionAsync(DownloadItem row)=>Task.CompletedTask;
     Task<RemoteDownloadArtifact> DownloadAsync(DownloadItem row, DownloadOptions options, string stage,
         Func<CancellationToken, Task> waitForResume, Action<RemoteDownloadProgress> progress, CancellationToken token);
     Task AcknowledgeAsync(RemoteDownloadArtifact artifact, string publishedPath, CancellationToken token);
@@ -240,15 +242,63 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
     public bool OwnsAssignment(DownloadItem row,string jobId) =>
         _journal.FindById(jobId) is { ReceivedLocally: false } assignment && assignment.Request.Url==row.Url;
 
+    public async Task<bool> SubmitSelectedAsync(DownloadItem row,DownloadOptions options,CancellationToken token)
+    {
+        var assignment=await ReadOutstandingAssignmentAsync(row,token).ConfigureAwait(false);
+        bool reopening=assignment is not null;
+        assignment??=Register(RemoteDownloadRequest.For(row,options)
+            ??throw new InvalidOperationException("Настройки задания не поддерживаются серверной очередью."));
+        await SubmitAssignmentAsync(row,assignment,reopening,waitForConnection:false,token).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task CancelSelectedSubmissionAsync(DownloadItem row)
+    {
+        var assignment=_journal.FindById(row.ServerRecoveryJobId??"");
+        if(assignment is not null && assignment.Request.Url==row.Url)
+            await CancelAssignmentAsync(assignment).ConfigureAwait(false);
+    }
+
+    private async Task<RemoteDownloadAssignment?> ReadOutstandingAssignmentAsync(DownloadItem row,CancellationToken token)
+    {
+        var assignment=_journal.Find(row.Url);
+        if(assignment is not {ReceivedLocally:true})return assignment;
+        await SendReceiptAsync(assignment,token).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<(RemoteDownloadAssignment Assignment,RemoteJobStatus Status)> SubmitAssignmentAsync(
+        DownloadItem row,RemoteDownloadAssignment assignment,bool reopening,bool waitForConnection,CancellationToken token)
+    {
+        SetRecoveryIdentity(row,assignment);
+        var status=await PutAsync(assignment,token,waitForConnection).ConfigureAwait(false);
+        if(reopening && !status.Unsupported && !status.Expired && !status.Removed &&
+            status.State is ("cancelled" or "interrupted" or "failed"))
+        {
+            DiscardPartial(assignment.JobId);
+            _journal.Remove(assignment);
+            assignment=Register(assignment.Request);
+            SetRecoveryIdentity(row,assignment);
+            status=await PutAsync(assignment,token,waitForConnection).ConfigureAwait(false);
+        }
+        return (assignment,status);
+    }
+
+    private async Task CancelAssignmentAsync(RemoteDownloadAssignment assignment)
+    {
+        DiscardPartial(assignment.JobId);
+        // A timed-out PUT can still arrive. DELETE leaves a tombstone even
+        // when the server has not seen the corresponding assignment yet.
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try { await SendEmptyAsync(HttpMethod.Delete,JobPath(assignment),deadline.Token).ConfigureAwait(false); }
+        catch(Exception error) when(IsRemoteFailure(error))
+        { _log("Сервер не подтвердил отмену. Задание сохранено для повторного подключения."); }
+    }
+
     public async Task<RemoteDownloadArtifact> DownloadAsync(DownloadItem row, DownloadOptions options, string stage,
         Func<CancellationToken, Task> waitForResume, Action<RemoteDownloadProgress> progress, CancellationToken token)
     {
-        var assignment = _journal.Find(row.Url);
-        if (assignment is { ReceivedLocally: true })
-        {
-            await SendReceiptAsync(assignment, token).ConfigureAwait(false);
-            assignment = null;
-        }
+        var assignment = await ReadOutstandingAssignmentAsync(row,token).ConfigureAwait(false);
 
         if (options.ReconnectServerOnly && (assignment is null ||
             (options.RemotePickupJobId ?? options.RemotePickupJobIds?.GetValueOrDefault(row.Url)) is { } expectedId &&
@@ -264,18 +314,11 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         SetRecoveryIdentity(row,assignment);
         try
         {
-            var status = options.ReconnectServerOnly
-                ? await RepeatAsync(ct => ReadStatusAsync(HttpMethod.Get, assignment, null, ct), token, waitForConnection).ConfigureAwait(false)
-                : await PutAsync(assignment, token, waitForConnection).ConfigureAwait(false);
-            if (reopening && !options.ReconnectServerOnly && !status.Unsupported && !status.Expired && !status.Removed &&
-                status.State is ("cancelled" or "interrupted" or "failed"))
-            {
-                DiscardPartial(assignment.JobId);
-                _journal.Remove(assignment);
-                assignment = Register(request);
-                SetRecoveryIdentity(row,assignment);
-                status = await PutAsync(assignment, token, waitForConnection).ConfigureAwait(false);
-            }
+            RemoteJobStatus status;
+            if(options.ReconnectServerOnly)
+                status=await RepeatAsync(ct=>ReadStatusAsync(HttpMethod.Get,assignment,null,ct),token,waitForConnection).ConfigureAwait(false);
+            else
+                (assignment,status)=await SubmitAssignmentAsync(row,assignment,reopening,waitForConnection,token).ConfigureAwait(false);
             while (status.State is "queued" or "downloading")
             {
                 var phase = status.WaitingForSpace ? RemoteDownloadStage.WaitingForSpace :
@@ -330,13 +373,9 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             if(_preserveAssignmentsOnStop && row.ServerDownloadRequested)throw;
-            DiscardPartial(assignment.JobId);
-            // A timed-out PUT may have reached the server. Cancellation of an
-            // unknown ID leaves a tombstone there, preventing late submission.
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            try { await SendEmptyAsync(HttpMethod.Delete, JobPath(assignment), deadline.Token).ConfigureAwait(false); }
-            catch (Exception error) when (IsRemoteFailure(error))
-            { _log("Сервер не подтвердил отмену. Задание сохранено для повторного подключения."); }
+            // SubmitAssignmentAsync may have registered a replacement before
+            // its PUT was interrupted. Cancel the exact current ID.
+            await CancelSelectedSubmissionAsync(row).ConfigureAwait(false);
             throw;
         }
     }

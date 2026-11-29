@@ -148,10 +148,11 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                 if(!attempt.Started)
                 {
                     attempt.Started=true;
-                    var cleanup=Task.Run(()=>
+                    var cleanup=Task.Run(async()=>
                     {
                         try
                         {
+                            await CancelSubmittedAttemptAsync(attempt).ConfigureAwait(false);
                             Trace(item,JournalLevel.Information,"queued_cleanup_start",category:"cleanup",worker:"");
                             DownloadCleanup.Retry(item);
                         }
@@ -238,7 +239,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                 _acceptingWork=false;CompleteQueues();
                 outOfOrder=_outOfOrderTasks.ToArray();
             }
-            await Task.WhenAll(workers.Concat(outOfOrder)).ConfigureAwait(false);
+            await Task.WhenAll(workers.Concat(outOfOrder).Append(_serverSubmission)).ConfigureAwait(false);
             await Task.WhenAll(_queuedCleanups.ToArray()).ConfigureAwait(false);
             IsRunning=false;
             Trace(null,JournalLevel.Information,"session_complete",$"completed={Completed} outstanding={Outstanding} stopped={_stop.IsCancellationRequested}");
@@ -278,22 +279,28 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
         {
             Trace(item,JournalLevel.Information,"job_claimed",$"url={DownloadProgressTrace.Quoted(item.Url)}",worker:worker);
             DownloadResult result;
+            var submission=attempt.ServerSubmission is {} queuedSubmission
+                ?await queuedSubmission.Task.ConfigureAwait(false):null;
             if(_cancelled.ContainsKey(item.Url) || linked.IsCancellationRequested)
+            {
+                await CancelSubmittedAttemptAsync(attempt).ConfigureAwait(false);
                 result=new DownloadResult(false,true,"",[],"",item.TransferredBytes);
+            }
             else
             {
-                if(attempt.LocalVpsRecovery is null)
+                if(attempt.LocalVpsRecovery is null && !attempt.ServerSubmissionStarted)
                 {
                     item.ServerRecoveryJobId=null;
                     item.ServerRecoveryConnectionKey=null;
                 }
                 item.Slot=worker;item.Status="Running";item.State="Starting";_changed(item);
+                if(submission?.Error is {} submissionError)throw submissionError;
                 Trace(item,JournalLevel.Information,"job_start",$"url={DownloadProgressTrace.Quoted(item.Url)}");
                 if(_cancelled.ContainsKey(item.Url))linked.Cancel();
                 try
                 {
                     result=useRemote
-                        ?await DownloadRemoteAsync(item,attempt).ConfigureAwait(false)
+                        ?await DownloadRemoteAsync(item,attempt,submission?.Submitted==true).ConfigureAwait(false)
                         :await DownloadAsync(item,attempt).ConfigureAwait(false);
                 }
                 catch(RemoteDownloadUnsupportedException error) when(useRemote)
