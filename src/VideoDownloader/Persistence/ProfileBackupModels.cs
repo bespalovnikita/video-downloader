@@ -138,7 +138,8 @@ internal sealed class PortableProfileSettings
             EmbedMetadata=EmbedMetadata,EmbedChapters=EmbedChapters,Archive=Archive,Sponsor=Sponsor,
             AudioOnly=AudioOnly,ShowVideoTitles=ShowVideoTitles,QueuePanelWidth=QueuePanelWidth,
             PreviewPanelWidth=PreviewPanelWidth,Output=local.Output,Cookies=local.Cookies,WatchClipboard=local.WatchClipboard,
-            UseHttpChunks=local.UseHttpChunks,PreferAria2c=local.PreferAria2c
+            UseHttpChunks=local.UseHttpChunks,PreferAria2c=local.PreferAria2c,
+            ShowDisabledActionHints=local.ShowDisabledActionHints
         };
     }
     internal void Validate()

@@ -73,7 +73,9 @@ public sealed partial class NativeWindow
             var selected=getRows();
             bool visible=selected is [ {CanRecoverVpsFailure:true} ];
             entry.Visibility=visible?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
-            entry.IsEnabled=visible && !QueueItemActionsBlocked() && selected[0].CanResume;
+            if(visible)
+                SetMenuAvailability(entry,!QueueItemActionsBlocked() && selected[0].CanResume,QueueActionBlockHint()??CleanupRequiredHint);
+            else entry.IsEnabled=false;
         };
         entry.Click+=async(_,_) =>
         {
@@ -254,7 +256,10 @@ public sealed partial class NativeWindow
         using var cancellation=new CancellationTokenSource();
         _remoteDownloadConnectionCheck=cancellation;
         var fields=F<StackPanel>("RemoteDownloadSettingsFields");
-        fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=false;
+        var manager=F<Button>("OpenRemoteQueueButton");
+        fields.IsEnabled=manager.IsEnabled=false;
+        DisabledActionHints.SetReason(manager,ErrorMessages.Text(
+            "Дождитесь завершения проверки подключения к VPS.","Wait for the VPS connection check to finish."));
         status.Text=ErrorMessages.Text("Проверяем подключение…","Checking the connection…");
         var probe=RemoteDownloadClient.CheckConnectionAsync(connection,cancellation.Token);
         _remoteDownloadConnectionCheckTask=probe;
@@ -282,7 +287,11 @@ public sealed partial class NativeWindow
         {
             _remoteDownloadConnectionCheck=null;
             _remoteDownloadConnectionCheckTask=null;
-            if(!_disposed && !_closing)fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=true;
+            if(!_disposed && !_closing)
+            {
+                fields.IsEnabled=manager.IsEnabled=true;
+                DisabledActionHints.SetReason(manager,null);
+            }
         }
     }
 
@@ -302,7 +311,10 @@ public sealed partial class NativeWindow
         var fields=F<StackPanel>("RemoteDownloadSettingsFields");
         var enabled=K("RemoteDownloadsEnabledCheck");
         var status=T("RemoteDownloadSettingsStatus");
-        fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=false;
+        var manager=F<Button>("OpenRemoteQueueButton");
+        fields.IsEnabled=manager.IsEnabled=false;
+        DisabledActionHints.SetReason(manager,ErrorMessages.Text(
+            "Дождитесь сохранения настроек VPS.","Wait for the VPS settings to be saved."));
         enabled.IsEnabled=false;
         try
         {
@@ -319,7 +331,11 @@ public sealed partial class NativeWindow
         }
         finally
         {
-            if(!_disposed && !_closing){fields.IsEnabled=F<Button>("OpenRemoteQueueButton").IsEnabled=enabled.IsEnabled=true;}
+            if(!_disposed && !_closing)
+            {
+                fields.IsEnabled=manager.IsEnabled=enabled.IsEnabled=true;
+                DisabledActionHints.SetReason(manager,null);
+            }
         }
     }
 

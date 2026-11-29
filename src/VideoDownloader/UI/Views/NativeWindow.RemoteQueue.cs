@@ -116,6 +116,15 @@ public sealed partial class NativeWindow
             refresh.IsEnabled = !busy;
             first.IsEnabled = !busy && current is not null;
             next.IsEnabled = !busy && following is not null;
+            string wait=ErrorMessages.Text("Дождитесь ответа сервера.","Wait for the server to respond.");
+            foreach(var control in new FrameworkElement[]{refresh,remove,prioritize,play,receivedOnly})
+                DisabledActionHints.SetReason(control,wait);
+            DisabledActionHints.SetReason(first,busy?wait:ErrorMessages.Text(
+                "Вы уже на первой странице.","You are already on the first page."));
+            DisabledActionHints.SetReason(next,busy?wait:ErrorMessages.Text(
+                "Больше страниц нет.","There are no more pages."));
+            DisabledActionHints.SetReason(pickup,busy?wait:ErrorMessages.Text(
+                "Дождитесь запуска текущего сеанса скачивания.","Wait for the current download session to start."));
         }
 
         async Task LoadAsync(string? cursor, Func<Task<string>>? action = null)

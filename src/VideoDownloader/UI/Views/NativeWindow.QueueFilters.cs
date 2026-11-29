@@ -41,11 +41,17 @@ public sealed partial class NativeWindow
     private void RefreshQueueFilterActions()
     {
         if(_disposed)return;
-        bool canReorder=SessionState.Coordinator?.IsRunning!=true && !QueueFiltersActive;
-        F<Button>("MoveUpButton").IsEnabled=F<Button>("MoveDownButton").IsEnabled=canReorder;
+        bool running=SessionState.Coordinator?.IsRunning==true;
+        bool canReorder=!running && !QueueFiltersActive;
         Q.AllowDrop=canReorder;
-        F<Button>("MoveUpButton").ToolTip=F<Button>("MoveDownButton").ToolTip=QueueFiltersActive
-            ? ErrorMessages.Text("Сбросьте фильтры, чтобы изменить порядок всей очереди.","Reset filters to change the whole queue order."):null;
+        string reorderReason=running?WaitForDownloadSessionHint:ErrorMessages.Text(
+            "Сбросьте фильтры, чтобы изменить порядок всей очереди.","Reset filters to change the whole queue order.");
+        foreach(string name in new[]{"MoveUpButton","MoveDownButton"})
+        {
+            var button=F<Button>(name);
+            button.IsEnabled=canReorder;
+            DisabledActionHints.SetReason(button,reorderReason);
+        }
         F<Button>("RemoveQueueButton").IsEnabled=HasVisibleQueueSelection;
         RefreshQueueRecordActions();
         RefreshQueueItemActions();

@@ -127,6 +127,7 @@ internal sealed class WindowThemeController : IDisposable
         window.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty,"WindowBackgroundBrush");
         window.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,"WindowTextBrush");
         window.FontFamily=owner.FontFamily;
+        DisabledActionHints.FollowOwner(window,owner);
     }
 
     internal void Refresh()

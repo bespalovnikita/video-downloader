@@ -17,7 +17,7 @@ public sealed partial class NativeWindow
     private void ConfigureOutOfOrderAction(ContextMenu menu)
     {
         var action=new MenuItem{Name="DownloadOutOfOrderMenuItem",Header=ErrorMessages.Text("Скачать вне очереди","Download out of order")};
-        ToolTipService.SetShowOnDisabled(action,true);
+        DisabledActionHints.UsePreference(action);
         action.Click+=async(_,_)=>
         {
             var selected=SelectedVisibleQueueRows();

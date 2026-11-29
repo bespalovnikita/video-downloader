@@ -966,8 +966,10 @@
                     <TabItem x:Name="MaintenanceTab" Header="Настройки">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,0,0"><StackPanel>
                             <TextBlock Text="Настройки приложения" Style="{StaticResource SectionTitle}"/>
+                            <CheckBox x:Name="ShowDisabledActionHintsCheck" IsChecked="True"
+                                      Content="Объяснять недоступные действия" Margin="0,0,0,6"/>
                         <Button x:Name="SpeedDebugButton" Content="Speed debug mode" HorizontalAlignment="Left"
-                                Style="{StaticResource GuardedActionButton}" ToolTipService.ShowOnDisabled="True"/>
+                                Style="{StaticResource GuardedActionButton}"/>
 
                         <Expander Header="Компоненты" IsExpanded="False" Margin="0,6,0,0">
                             <StackPanel Margin="8">

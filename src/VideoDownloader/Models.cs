@@ -205,6 +205,7 @@ public sealed class DownloadOptions : IJsonOnDeserialized
     public bool Sponsor { get; set; }
     public bool AudioOnly { get; set; }
     public bool WatchClipboard { get; set; }
+    public bool ShowDisabledActionHints { get; set; }=true;
     public bool ShowVideoTitles
     {
         get=>_showVideoTitles;

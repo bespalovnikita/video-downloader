@@ -59,6 +59,31 @@ internal sealed partial class UiScenario
             try
             {
                 initial.Show();
+                var explain=Control<CheckBox>(initial,"ShowDisabledActionHintsCheck");
+                var start=Control<Button>(initial,"StartButton");
+                var optionsButton=Control<Button>(initial,"OpenQueueOptionsButton");
+                var regularTip=optionsButton.ToolTip;
+                var queue=Control<DataGrid>(initial,"QueueGrid");
+                var queueMenu=queue.ContextMenu;
+                queueMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                var serverStart=queueMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,
+                    ErrorMessages.Text("Качнуть через сервер","Download through server")));
+                Require(explain.IsChecked==true && !start.IsEnabled && ToolTipService.GetShowOnDisabled(start) &&
+                    Equals(start.ToolTip,ErrorMessages.Text("Добавьте ссылку в очередь.","Add a link to the queue.")) &&
+                    !serverStart.IsEnabled && ToolTipService.GetShowOnDisabled(serverStart) &&
+                    Equals(serverStart.ToolTip,ErrorMessages.Text("Выберите строки в очереди.","Select rows in the queue.")),
+                    "An empty queue must explain why the Start button and VPS menu command are unavailable by default.");
+                Click(optionsButton);
+                var maintenance=Control<TabItem>(initial,"MaintenanceTab");
+                maintenance.IsSelected=true;
+                initial.UpdateLayout();
+                Require(explain.IsVisible,"The tooltip preference must be visible in Windows Settings.");
+                explain.IsChecked=false;
+                Require(!ToolTipService.GetShowOnDisabled(start) && !ToolTipService.GetShowOnDisabled(serverStart) &&
+                    optionsButton.IsEnabled && regularTip is not null && Equals(optionsButton.ToolTip,regularTip) &&
+                    ToolTipService.GetIsEnabled(optionsButton) && persistence.Restore()?.Settings.ShowDisabledActionHints==false,
+                    "Disabling explanations must take effect on buttons and menus, preserve ordinary tips, and save the choice.");
+                explain.IsChecked=true;
                 Click(Control<Button>(initial,"OpenQueueOptionsButton"));
                 initial.UpdateLayout();
                 var option=Control<CheckBox>(initial,"RemoteDownloadsEnabledCheck");
@@ -96,10 +121,6 @@ internal sealed partial class UiScenario
                         option.IsChecked==false && controller.SessionState.Queue.Count==0 &&
                         controller.SessionState.Coordinator is null && !File.Exists(settingsFile) && !Directory.Exists(Path.Combine(directory,"remote-jobs")),
                         "The explicit check must show the slot limit and free space without changing settings or starting a queue.");
-                    var queue=Control<DataGrid>(initial,"QueueGrid");
-                    Require(queue.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,
-                        ErrorMessages.Text("Качнуть через сервер","Download through server"))),
-                        "Windows must offer the explicit server command in the queue context menu.");
                     TestLocalRecoveryVisibility(controller,queue);
                     const string page="""
                         {"jobs":[
@@ -111,6 +132,7 @@ internal sealed partial class UiScenario
 
                     var queueResponse=ReplyToCapabilityProbeAsync(server,username,password,deadline.Token,page,"/bridge/api/remote/jobs");
                     bool foundFile=false;
+                    bool explainsPagination=false;
                     var openUntil=DateTime.UtcNow.AddSeconds(5);
                     var managerTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
                     managerTimer.Tick+=(_,_)=>
@@ -124,6 +146,16 @@ internal sealed partial class UiScenario
                                 grid.SelectedItems.Clear();
                                 var toolbar=panel.Children.OfType<WrapPanel>().Single(candidate=>DockPanel.GetDock(candidate)==Dock.Top);
                                 var actions=panel.Children.OfType<WrapPanel>().Single(candidate=>DockPanel.GetDock(candidate)==Dock.Bottom);
+                                var first=toolbar.Children.OfType<Button>().FirstOrDefault(button=>
+                                    Equals(button.Content,ErrorMessages.Text("К началу","First page")));
+                                if(first is not null)
+                                {
+                                    bool enabledByDefault=!first.IsEnabled && ToolTipService.GetShowOnDisabled(first) &&
+                                        Equals(first.ToolTip,ErrorMessages.Text("Вы уже на первой странице.","You are already on the first page."));
+                                    explain.IsChecked=false;
+                                    explainsPagination=enabledByDefault && !ToolTipService.GetShowOnDisabled(first);
+                                    explain.IsChecked=true;
+                                }
                                 bool hiddenWithoutSelection=actions.Visibility==Visibility.Collapsed;
                                 grid.SelectedIndex=0;
                                 var play=actions.Children.OfType<Button>().Single(button=>
@@ -162,6 +194,7 @@ internal sealed partial class UiScenario
                     queueResponse.GetAwaiter().GetResult();
                     Require(foundFile && controller.SessionState.Queue.Count==0,
                         "The WPF manager must allow playing and picking up the ready files in a mixed selection during an active session.");
+                    Require(explainsPagination,"The VPS manager must explain disabled pagination and follow the owner's tooltip preference.");
                     Click(save);
                     WaitForButton(save);
                     Require(secret.Password.Length==0 && File.Exists(settingsFile),"Saving the connection must clear the editable password field.");
@@ -196,6 +229,7 @@ internal sealed partial class UiScenario
                 string checkpoint=JsonSerializer.Serialize(new DownloadOptions{RemoteConnection=persisted.Connection},AppPersistence.Json);
                 Require(new[]{address,username,password}.All(value=>!disk.Contains(value,StringComparison.Ordinal) &&
                     !checkpoint.Contains(value,StringComparison.Ordinal)),"The endpoint and credentials must be encrypted at rest and excluded from queue serialization.");
+                explain.IsChecked=false;
             }
             finally{controller.Dispose();initial.Close();}
         }
@@ -211,6 +245,9 @@ internal sealed partial class UiScenario
             var save=Control<Button>(restored,"SaveRemoteDownloadSettingsButton");
             Require(option.IsChecked==true && endpoint.Text==address && secret.Password.Length==0,
                 "A restarted window must restore the opt-in and address without placing the saved password in the textbox.");
+            Require(Control<CheckBox>(restored,"ShowDisabledActionHintsCheck").IsChecked==false &&
+                !ToolTipService.GetShowOnDisabled(Control<Button>(restored,"StartButton")),
+                "Turning off disabled action explanations must survive application restart.");
             endpoint.Text="https://another-endpoint.invalid/";
             Click(save);
             WaitForButton(save);

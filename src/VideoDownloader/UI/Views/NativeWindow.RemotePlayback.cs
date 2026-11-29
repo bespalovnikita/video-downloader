@@ -59,6 +59,11 @@ public sealed partial class NativeWindow
         {
             previous.IsEnabled=!switching && index>0;
             next.IsEnabled=!switching && index+1<files.Count;
+            string wait=ErrorMessages.Text("Дождитесь открытия видео.","Wait for the video to open.");
+            DisabledActionHints.SetReason(previous,switching?wait:ErrorMessages.Text(
+                "Это первое видео в списке.","This is the first video in the list."));
+            DisabledActionHints.SetReason(next,switching?wait:ErrorMessages.Text(
+                "Это последнее видео в списке.","This is the last video in the list."));
         }
         void UpdateToggle()=>toggle.Content=playing?ErrorMessages.Text("Пауза","Pause"):ErrorMessages.Text("Играть","Play");
         void Fail(bool connectionFailed)
@@ -69,6 +74,8 @@ public sealed partial class NativeWindow
                 : ErrorMessages.Text("Windows не смогла воспроизвести этот формат или кодек.",
                     "Windows could not play this format or codec.");
             toggle.IsEnabled=false;seek.IsEnabled=false;timer.Stop();
+            DisabledActionHints.SetReason(toggle,status.Text);
+            DisabledActionHints.SetReason(seek,status.Text);
         }
         async Task ClearTrackAsync()
         {
@@ -95,6 +102,9 @@ public sealed partial class NativeWindow
             UpdateNavigation();
             seek.IsEnabled=false;
             toggle.IsEnabled=false;
+            string wait=ErrorMessages.Text("Дождитесь открытия видео.","Wait for the video to open.");
+            DisabledActionHints.SetReason(toggle,wait);
+            DisabledActionHints.SetReason(seek,wait);
             try
             {
                 await ClearTrackAsync();
@@ -128,6 +138,9 @@ public sealed partial class NativeWindow
                         seek.IsEnabled=true;
                         timer.Start();
                     }
+                    DisabledActionHints.SetReason(toggle,wait);
+                    DisabledActionHints.SetReason(seek,ErrorMessages.Text(
+                        "Перемотка для этого файла недоступна.","Seeking is unavailable for this file."));
                 };
                 element.MediaFailed+=(_,_)=>
                 {
