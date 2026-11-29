@@ -546,10 +546,13 @@ internal sealed class RemoteDownloadClient : IRemoteDownloadClient
                     file.Flush(flushToDisk: true);
                     break;
                 }
-                catch (Exception error) when (!token.IsCancellationRequested && (attempt < 3 || waitForConnection) && IsTransient(error))
+                catch (Exception error) when (!token.IsCancellationRequested && IsTransient(error))
                 {
+                    bool canResumeLateTransfer=etag is not null &&
+                        file.Position*100m>size*(decimal)DownloadRetryPolicy.LateProgressThreshold;
+                    if(!waitForConnection && attempt>=DownloadRetryPolicy.RetryCount(canResumeLateTransfer))throw;
                     progress(ReceivingProgress(file.Position, size));
-                    await Task.Delay(300 << Math.Min(attempt, 5), token).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromMilliseconds(300 << Math.Min(attempt,5)),_clock,token).ConfigureAwait(false);
                 }
             }
         }

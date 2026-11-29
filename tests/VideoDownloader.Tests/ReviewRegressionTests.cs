@@ -32,6 +32,33 @@ internal static class ReviewRegressionTests
         if (outputIndex < 0 || outputIndex + 1 >= args.Length) throw new Exception("Missing fixture output path");
         string stage = Path.GetDirectoryName(args[outputIndex + 1])!;
         Directory.CreateDirectory(stage);
+        if(url.StartsWith(FixtureBase+"late-transfer-",StringComparison.Ordinal))
+        {
+            string partial=Path.Combine(stage,"fixture.mp4.part");
+            int launch=File.Exists(partial)?int.Parse(File.ReadAllText(partial),System.Globalization.CultureInfo.InvariantCulture)+1:1;
+            if(!url.EndsWith("no-part",StringComparison.Ordinal))File.WriteAllText(partial,launch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if(launch==1)
+            {
+                string percent=url.EndsWith("boundary",StringComparison.Ordinal)?"90":"90.5";
+                Console.WriteLine("__VD_PLAN__:{\"id\":\"fixture\",\"format_id\":\"video\"}");
+                Console.WriteLine($"__VD_PROGRESS__|{percent}%|1KiB/s|1|90|100|fixture:video");
+            }
+            if(launch==5 && url.EndsWith("recover",StringComparison.Ordinal))
+            {
+                string result=Path.Combine(stage,"fixture.mp4");
+                File.Move(partial,result);
+                Console.WriteLine("__VD_FILE__:"+result);
+            }
+            else
+            {
+                Console.Error.WriteLine(url.EndsWith("denied",StringComparison.Ordinal)
+                    ?"ERROR: HTTP Error 403: Forbidden after connection reset"
+                    :url.EndsWith("processing",StringComparison.Ordinal)?"ERROR: Postprocessing: connection reset"
+                    :"ERROR: Remote end closed connection without response");
+                Environment.ExitCode=1;
+            }
+            return true;
+        }
         if (url.Contains("error-", StringComparison.Ordinal))
         {
             Console.Error.WriteLine(url.EndsWith("error-transient", StringComparison.Ordinal)
@@ -466,6 +493,36 @@ internal static class ReviewRegressionTests
                     Require(retried == expectedRetry, $"Incorrect retry classification for {name}");
                     Require(retryPhase==expectedRetry,"A real retry must expose its next attempt and delay as a distinct phase");
                     Require(row.Status == (expectedRetry ? "Interrupted" : "Failed"), "Retry cancellation/permanent failure must retain its distinct result");
+                }
+            });
+
+            await Check("only a resumable transfer past 90% spends the extra retry budget",async directory=>
+            {
+                foreach(var (name,expectedRetries) in new[]{("recover",4),("exhausted",6),("boundary",3),("no-part",3),("denied",0),("processing",0)})
+                {
+                    var data=new AppPersistence(Path.Combine(directory,name,"profile"));
+                    var row=new DownloadItem{Url=FixtureBase+"late-transfer-"+name};
+                    int retries=0;
+                    bool progressKept=true;
+                    await using var coordinator=new DownloadCoordinator(TestExecutable(),data,Options(Path.Combine(directory,name)),item=>
+                    {
+                        if(item.State is ("Retrying" or "Starting") && retries>0 && name is ("recover" or "exhausted"))
+                            progressKept&=item.Progress>89;
+                    },message=>
+                    {
+                        if(message.StartsWith("Transient error on ",StringComparison.Ordinal))retries++;
+                    },trace:null,remoteClient:null,retryClock:new RetryTestClock());
+                    Require(coordinator.Add(row),"The test job must be admitted.");
+                    await coordinator.RunAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    Require(retries==expectedRetries && progressKept,$"Incorrect retry budget or progress for {name}: {retries}");
+                    Require(row.Status==(name=="recover"?"Completed":"Failed"),$"Incorrect transfer result for {name}");
+                    if(name=="recover")Require(File.ReadAllText(row.Path)=="5","The fifth invocation must resume the same staging file and publish it.");
+                    if(name=="exhausted")
+                    {
+                        Require(row.ResumeState?.RetainedAfterFailure==true && File.ReadAllText(Path.Combine(row.StageDir,"fixture.mp4.part"))=="7",
+                            "An exhausted retry budget must keep the same partial for explicit continuation.");
+                    }
+                    if(row.ResumeState is not null)DownloadResumeStore.DeleteRetained(row);
                 }
             });
 
