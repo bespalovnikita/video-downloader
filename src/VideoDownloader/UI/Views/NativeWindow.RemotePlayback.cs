@@ -9,92 +9,196 @@ namespace VideoDownloader.Native;
 
 public sealed partial class NativeWindow
 {
-    private static async Task PlayRemoteFileAsync(Window owner, RemoteDownloadConnection connection, RemoteQueueItem file,
+    internal static async Task PlayRemoteFilesAsync(Window owner, RemoteDownloadConnection connection, IReadOnlyList<RemoteQueueItem> files,
         CancellationToken token)
     {
-        await using var proxy=RemoteDownloadClient.OpenPlayback(connection,file,token);
+        string title=ErrorMessages.Text("Воспроизведение с VPS","Playback from VPS");
         var player=new Window
         {
-            Title=ErrorMessages.Text("Воспроизведение с VPS","Playback from VPS")+" — "+file.Name,
+            Title=title,
             Owner=owner, WindowStartupLocation=WindowStartupLocation.CenterOwner, Width=820, Height=560,
             MinWidth=460, MinHeight=320, ShowInTaskbar=false
         };
         WindowThemeController.Inherit(player,owner);
         OwnedWindowLayout.Attach(player,owner);
-        var media=new MediaElement
+        var viewport=new ContentControl
         {
-            LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Manual,
-            Stretch=Stretch.Uniform,Volume=1
+            HorizontalContentAlignment=System.Windows.HorizontalAlignment.Stretch,
+            VerticalContentAlignment=VerticalAlignment.Stretch
         };
         var content=new DockPanel{Margin=new Thickness(12)};
         var controls=new DockPanel{Margin=new Thickness(0,8,0,0)};
         var toggle=new Button{IsEnabled=false,MinWidth=100,Content=ErrorMessages.Text("Пауза","Pause")};
         var seek=new Slider{IsEnabled=false,Minimum=0,Maximum=1,Margin=new Thickness(10,0,0,0),IsMoveToPointEnabled=true};
+        var previous=new Button{Content=ErrorMessages.Text("Назад","Previous"),IsEnabled=false};
+        var next=new Button{Content=ErrorMessages.Text("Далее","Next"),IsEnabled=false};
+        var transport=new StackPanel{Orientation=System.Windows.Controls.Orientation.Horizontal};
+        if(files.Count>1)transport.Children.Add(previous);
+        transport.Children.Add(toggle);
+        if(files.Count>1)transport.Children.Add(next);
         AutomationProperties.SetName(seek,ErrorMessages.Text("Позиция воспроизведения","Playback position"));
         var status=new TextBlock{Text=ErrorMessages.Text("Открываем видео на VPS…","Opening the video on the VPS…"),
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
         DockPanel.SetDock(status,Dock.Bottom);
         content.Children.Add(status);
         DockPanel.SetDock(controls,Dock.Bottom);
-        DockPanel.SetDock(toggle,Dock.Left);
-        controls.Children.Add(toggle);controls.Children.Add(seek);
-        content.Children.Add(controls);content.Children.Add(media);
+        DockPanel.SetDock(transport,Dock.Left);
+        controls.Children.Add(transport);controls.Children.Add(seek);
+        content.Children.Add(controls);content.Children.Add(viewport);
         player.Content=content;
 
-        bool playing=true, syncing=false, dragging=false;
-        bool closed=false;
+        bool playing=true, syncing=false, dragging=false, closed=false, switching=false;
+        int index=-1;
+        Task trackChange=Task.CompletedTask;
+        MediaElement? media=null;
+        BoundedMediaProxy? proxy=null;
+        CancellationTokenRegistration failure=default;
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
-        void Fail()
+
+        void UpdateNavigation()
         {
-            status.Text=proxy.Failure is null
-                ? ErrorMessages.Text("Windows не смогла воспроизвести этот формат или кодек.",
-                    "Windows could not play this format or codec.")
-                : ErrorMessages.Text("Не удалось прочитать файл с VPS. Проверьте, доступен ли он в очереди.",
-                    "Could not read the file from the VPS. Check that it is still available in the queue.");
-            toggle.IsEnabled=false;seek.IsEnabled=false;timer.Stop();
+            previous.IsEnabled=!switching && index>0;
+            next.IsEnabled=!switching && index+1<files.Count;
         }
         void UpdateToggle()=>toggle.Content=playing?ErrorMessages.Text("Пауза","Pause"):ErrorMessages.Text("Играть","Play");
-        void ApplySeek(){if(seek.IsEnabled)media.Position=TimeSpan.FromSeconds(seek.Value);}
+        void Fail(bool connectionFailed)
+        {
+            status.Text=connectionFailed
+                ? ErrorMessages.Text("Не удалось прочитать файл с VPS. Проверьте, доступен ли он в очереди.",
+                    "Could not read the file from the VPS. Check that it is still available in the queue.")
+                : ErrorMessages.Text("Windows не смогла воспроизвести этот формат или кодек.",
+                    "Windows could not play this format or codec.");
+            toggle.IsEnabled=false;seek.IsEnabled=false;timer.Stop();
+        }
+        async Task ClearTrackAsync()
+        {
+            timer.Stop();
+            failure.Dispose();
+            failure=default;
+            var oldMedia=media;
+            media=null;
+            var oldProxy=proxy;
+            proxy=null;
+            var stopped=oldProxy?.DisposeAsync()??ValueTask.CompletedTask;
+            if(oldMedia is not null)
+            {
+                try { oldMedia.Close(); }
+                catch(InvalidOperationException) { }
+                oldMedia.Source=null;
+                viewport.Content=null;
+            }
+            await stopped;
+        }
+        async Task OpenTrackAsync(int target)
+        {
+            switching=true;
+            UpdateNavigation();
+            seek.IsEnabled=false;
+            toggle.IsEnabled=false;
+            try
+            {
+                await ClearTrackAsync();
+                if(closed || token.IsCancellationRequested)return;
+                index=target;
+                var file=files[index];
+                string position=files.Count>1?$" ({index+1}/{files.Count})":"";
+                player.Title=title+position+" — "+file.Name;
+                status.Text=ErrorMessages.Text("Открываем видео на VPS…","Opening the video on the VPS…");
+                seek.Value=0;
+                dragging=false;
+                playing=true;
+                UpdateToggle();
+                var bridge=RemoteDownloadClient.OpenPlayback(connection,file,token);
+                proxy=bridge;
+                var element=new MediaElement
+                {
+                    LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Manual,
+                    Stretch=Stretch.Uniform,Volume=1
+                };
+                media=element;
+                viewport.Content=element;
+                element.MediaOpened+=(_,_)=>
+                {
+                    if(!ReferenceEquals(media,element) || bridge.Failure is not null)return;
+                    status.Text="";
+                    toggle.IsEnabled=true;
+                    if(element.NaturalDuration.HasTimeSpan && element.NaturalDuration.TimeSpan.TotalSeconds>0)
+                    {
+                        seek.Maximum=element.NaturalDuration.TimeSpan.TotalSeconds;
+                        seek.IsEnabled=true;
+                        timer.Start();
+                    }
+                };
+                element.MediaFailed+=(_,_)=>
+                {
+                    if(ReferenceEquals(media,element))Fail(bridge.Failure is not null);
+                };
+                element.MediaEnded+=(_,_)=>
+                {
+                    if(!ReferenceEquals(media,element))return;
+                    playing=false;
+                    UpdateToggle();
+                    if(index+1<files.Count)
+                        _=player.Dispatcher.BeginInvoke(()=>
+                        {
+                            if(ReferenceEquals(media,element))SwitchTo(index+1);
+                        });
+                };
+                failure=bridge.FailureToken.Register(()=>_ = owner.Dispatcher.BeginInvoke(()=>
+                {
+                    if(!closed && ReferenceEquals(media,element))Fail(connectionFailed:true);
+                }));
+                element.Source=bridge.Address;
+                element.Play();
+            }
+            catch(Exception error) when(RemoteDownloadClient.IsRemoteFailure(error) || error is ArgumentException or
+                InvalidOperationException or System.Net.Sockets.SocketException)
+            {
+                if(!closed && !token.IsCancellationRequested)Fail(connectionFailed:proxy is null || proxy.Failure is not null);
+            }
+            finally
+            {
+                switching=false;
+                if(!closed)UpdateNavigation();
+            }
+        }
+        void SwitchTo(int target)
+        {
+            if(!closed && !switching && !token.IsCancellationRequested && (uint)target<(uint)files.Count)
+                trackChange=OpenTrackAsync(target);
+        }
+        void ApplySeek()
+        {
+            if(seek.IsEnabled && media is {} element)element.Position=TimeSpan.FromSeconds(seek.Value);
+        }
         seek.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((_,_)=>dragging=true));
         seek.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>{dragging=false;ApplySeek();}));
         seek.ValueChanged+=(_,_)=>{if(!syncing && !dragging)ApplySeek();};
         timer.Tick+=(_,_)=>
         {
-            if(!seek.IsEnabled || dragging)return;
+            if(!seek.IsEnabled || dragging || media is not {} element)return;
             syncing=true;
-            seek.Value=Math.Min(seek.Maximum,media.Position.TotalSeconds);
+            seek.Value=Math.Min(seek.Maximum,element.Position.TotalSeconds);
             syncing=false;
         };
-        media.MediaOpened+=(_,_)=>
-        {
-            status.Text="";
-            toggle.IsEnabled=true;
-            if(media.NaturalDuration.HasTimeSpan && media.NaturalDuration.TimeSpan.TotalSeconds>0)
-            {
-                seek.Maximum=media.NaturalDuration.TimeSpan.TotalSeconds;
-                seek.IsEnabled=true;
-                timer.Start();
-            }
-        };
-        media.MediaFailed+=(_,_)=>Fail();
-        media.MediaEnded+=(_,_)=>{playing=false;UpdateToggle();};
+        previous.Click+=(_,_)=>SwitchTo(index-1);
+        next.Click+=(_,_)=>SwitchTo(index+1);
         toggle.Click+=(_,_)=>
         {
-            if(playing)media.Pause();
-            else media.Play();
+            if(media is not {} element)return;
+            if(playing)element.Pause();
+            else element.Play();
             playing=!playing;
             UpdateToggle();
         };
-        using var failure=proxy.FailureToken.Register(()=>_ = owner.Dispatcher.BeginInvoke(()=>
-        { if(!closed)Fail(); }));
-        player.Loaded+=(_,_)=>{media.Source=proxy.Address;media.Play();};
-        player.Closed+=(_,_)=>
+        player.Loaded+=(_,_)=>SwitchTo(0);
+        player.Closed+=(_,_)=>{closed=true;timer.Stop();};
+        try { player.ShowDialog(); }
+        finally
         {
-            closed=true;timer.Stop();
-            try { media.Close(); }
-            catch(InvalidOperationException) { }
-            media.Source=null;
-        };
-        player.ShowDialog();
+            closed=true;
+            try { await trackChange; }
+            finally { await ClearTrackAsync(); }
+        }
     }
 }
