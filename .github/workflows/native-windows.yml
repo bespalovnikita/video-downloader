@@ -46,6 +46,16 @@ jobs:
           python -m unittest discover -s server/tests -v
           node --check server/static/app.js
           bash -n server/install-updater.sh
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify the Windows client against the live VPS queue
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          dotnet build src/VideoDownloader/VideoDownloader.csproj -c Release -p:EnableWindowsTargeting=true
+          dotnet build tests/VideoDownloader.VpsContractTests/VideoDownloader.VpsContractTests.csproj -c Release
+          python tests/vps-contract.py dotnet tests/VideoDownloader.VpsContractTests/bin/Release/net8.0/VideoDownloader.VpsContractTests.dll
       - name: Validate the Compose configurations
         env:
           VD_SERVER_PASSWORD: docker-ci-fixture-password

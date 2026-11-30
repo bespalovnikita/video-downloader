@@ -28,6 +28,13 @@ public sealed class DownloadItem : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? name = null)
     {
+        if(PropertyChanged is not null)NotifyOnDispatcher(name);
+    }
+
+    // Queue records without UI observers are also used by the transport.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void NotifyOnDispatcher(string? name)
+    {
         var dispatcher=System.Windows.Application.Current?.Dispatcher;
         if (dispatcher!=null && !dispatcher.CheckAccess())
             _=dispatcher.BeginInvoke(() => PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(name)));
