@@ -4,11 +4,10 @@ import json
 import re
 import stat
 import subprocess
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
-
 
 PROGRESS_MARKER = "__VD_PROGRESS__:"
 # yt-dlp interprets a bare identifier as a field name in --print.

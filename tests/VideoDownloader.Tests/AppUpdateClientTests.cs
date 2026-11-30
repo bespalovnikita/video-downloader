@@ -105,7 +105,7 @@ internal static class AppUpdateClientTests
         return output.ToArray();
     }
     private static HttpResponseMessage Reply(byte[] bytes)=>new(HttpStatusCode.OK){Content=new ByteArrayContent(bytes)};
-    private static void Require(bool condition,string message){if(!condition)throw new Exception(message);}
+    private static void Require(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
     private static async Task RefusesAsync(Func<Task> action,string message)
     {
         bool refused=false;try{await action().WaitAsync(TimeSpan.FromSeconds(5));}catch(Exception error) when(error is not TimeoutException){refused=true;}

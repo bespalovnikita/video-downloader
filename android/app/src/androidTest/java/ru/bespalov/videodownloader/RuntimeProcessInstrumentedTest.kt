@@ -172,7 +172,9 @@ class RuntimeProcessInstrumentedTest {
                     }
                     requested.countDown()
                     // Deliberately withhold response headers until Call.cancel closes it.
-                    while (input.read() >= 0) { }
+                    while (true) {
+                        if (input.read() < 0) break
+                    }
                 }
             } catch (_: Exception) { }
             finally { disconnected.countDown() }

@@ -22,7 +22,6 @@ import urllib.request
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 
-
 LOGGER = logging.getLogger(__name__)
 RELEASE_URL = "https://api.github.com/repos/bespalovnikita/video-downloader/releases/latest"
 REPOSITORY_URL = "https://github.com/bespalovnikita/video-downloader.git"
@@ -400,7 +399,7 @@ class ComposeProject:
             user, password = environment["VD_SERVER_USER"], environment["VD_SERVER_PASSWORD"]
             if not isinstance(user, str) or not isinstance(password, str) or not user or not password:
                 raise ValueError("Invalid credentials")
-            authorization = "Basic " + base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+            authorization = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
         except (KeyError, TypeError, ValueError, UnicodeError):
             raise UpdateError("В Compose не подтверждены настройки локальной проверки сервера.") from None
         deadline = time.monotonic() + 40

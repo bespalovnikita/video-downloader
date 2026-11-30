@@ -434,7 +434,11 @@ class AndroidPortInstrumentedTest {
     private fun hash(value: String): String = context.contentResolver.openInputStream(Uri.parse(value))!!.use { input ->
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(8192)
-        while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
         digest.digest().joinToString("") { "%02x".format(it) }
     }
 

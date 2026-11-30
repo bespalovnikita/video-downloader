@@ -22,6 +22,9 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
+      - name: Analyze Kotlin with Detekt
+        working-directory: android
+        run: ./gradlew --no-daemon :detekt
       - name: Unit tests, debug and release lint, APKs
         working-directory: android
         run: ./gradlew --no-daemon -PvdVersionName=4.0.0 -PvdVersionCode=4000000 :core:test :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease

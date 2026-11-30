@@ -15,7 +15,7 @@ from socketserver import StreamRequestHandler, UnixStreamServer
 from types import SimpleNamespace
 from unittest import mock
 
-from test_server import Browser, SERVICE, TEST_PASSWORD, TEST_USER
+from test_server import SERVICE, TEST_PASSWORD, TEST_USER, Browser
 
 
 @contextmanager

@@ -221,7 +221,7 @@ internal static class PreviewGalleryTests
                     "A legacy cache must upgrade exactly once to the new gallery without losing metadata");
             }
             var failures=new ConcurrentQueue<string>();
-            using(var restarted=new PreviewService("must-not-run",storage,()=>"",_=>throw new Exception("A valid gallery must not fetch again"),_=>{},failed:(url,error)=>failures.Enqueue(error)))
+            using(var restarted=new PreviewService("must-not-run",storage,()=>"",_=>throw new InvalidOperationException("A valid gallery must not fetch again"),_=>{},failed:(url,error)=>failures.Enqueue(error)))
             {
                 Require(restarted.Get(legacyUrl)?.ThumbnailsBase64.Length==2,"Gallery images must survive a service restart");
                 restarted.Request(legacyUrl);await Task.Delay(100);
@@ -230,7 +230,7 @@ internal static class PreviewGalleryTests
                 Require(restarted.Get(different)==null && !File.Exists(Cache(different)),"Disk gallery identity must use the exact URL, including case");
             }
             ready=Completion();int coldReadyCalls=0;
-            using(var cold=new PreviewService("must-not-run",storage,()=>throw new Exception("Disk cache delivery must not read download credentials"),
+            using(var cold=new PreviewService("must-not-run",storage,()=>throw new InvalidOperationException("Disk cache delivery must not read download credentials"),
                 value=>{Interlocked.Increment(ref coldReadyCalls);ready.TrySetResult(value);},_=>{},failed:(url,error)=>failures.Enqueue(error)))
             {
                 Require(cold.Peek(legacyUrl)==null,"A memory-only cache lookup must not load a cold disk gallery");
@@ -356,7 +356,7 @@ internal static class PreviewGalleryTests
             Uploader="",PlaylistTitle="",Duration=0,Extractor="",MaxHeight=0,MaxFps=0,Codecs="",DynamicRange="",
             ThumbnailBase64=image,ThumbnailsBase64=new[]{image}
         }));
-        using var service=new PreviewService("must-not-run",storage,()=>"",_=>throw new Exception("Cache reads must not start metadata"),_=>{},thumbnailValidator:_=>true);
+        using var service=new PreviewService("must-not-run",storage,()=>"",_=>throw new InvalidOperationException("Cache reads must not start metadata"),_=>{},thumbnailValidator:_=>true);
         for(int index=0;index<14;index++)
         {
             Write(index,"Memory "+index);

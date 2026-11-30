@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlsplit
 
-
 SERVICE = Path(__file__).resolve().parents[1] / "server.py"
 TEST_USER = "test-user"
 TEST_PASSWORD = "test-password-for-local-integration"
@@ -105,8 +104,8 @@ class VideoSource:
                     self.wfile.write(html)
                     return
                 if path == "/collection":
-                    html = ('<html><title>Fixture collection</title>'
-                            '<video src="/first.mp4"></video><video src="/second.mp4"></video></html>').encode()
+                    html = (b'<html><title>Fixture collection</title>'
+                            b'<video src="/first.mp4"></video><video src="/second.mp4"></video></html>')
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")
                     self.send_header("Content-Length", str(len(html)))
@@ -440,7 +439,7 @@ class ServerIntegrationTests(unittest.TestCase):
         assignments = [f"/api/remote/jobs/{index:032x}" for index in range(1, 6)]
         urls = [source.url(f"slow-{index}.mp4") for index in range(1, 6)]
         self.assertEqual(client.request("POST", "/api/jobs", body={"urls": [urls[0]]}).json()["added"], 1)
-        for assignment, url in zip(assignments, urls):
+        for assignment, url in zip(assignments, urls, strict=True):
             response = client.request("PUT", assignment, body=self.remote_body(url))
             self.assertEqual(response.status, 200, response.body)
         with source.transfers:
@@ -496,7 +495,13 @@ class ServerIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
     def test_remote_result_quota_serializes_publication_and_rejects_oversized_video(self):
         with mock.patch.object(sys, "path", [str(SERVICE.parent), *sys.path]):
-            from queue_worker import MIB, JobStore, RemoteOptions, REMOTE_RESULT_LIMIT, REMOTE_RESULT_TOO_LARGE
+            from queue_worker import (
+                MIB,
+                REMOTE_RESULT_LIMIT,
+                REMOTE_RESULT_TOO_LARGE,
+                JobStore,
+                RemoteOptions,
+            )
 
         source = self.make_video_source()
         size = (self.directory / "fixture.mp4").stat().st_size
@@ -534,7 +539,7 @@ class ServerIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
     def test_late_transfer_retries_keep_the_same_partial_and_respect_failure_boundaries(self):
         with mock.patch.object(sys, "path", [str(SERVICE.parent), *sys.path]):
-            from queue_worker import JobStore, RemoteOptions, MIB
+            from queue_worker import MIB, JobStore, RemoteOptions
 
         self.make_video_source()
         media = (self.directory / "fixture.mp4").read_bytes()

@@ -37,6 +37,7 @@ internal static class GuiInstanceTests
         string root=Path.Combine(Path.GetTempPath(),"vd-gui-instances-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var processes=new List<Process>();
+        var errors=new List<Exception>();
         // One deadline bounds the complete scenario. Reserve five more seconds
         // for killing only our own processes and releasing their file handles.
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -179,10 +180,10 @@ internal static class GuiInstanceTests
                 "The real GUI must write its automatic journal before the forced-exit cleanup is exercised.");
             Console.WriteLine("PASS: real native GUI singleton, second-process protocol/TXT/exact URLs, minimize-to-tray and empty-launch restore");
         }
+        catch(Exception error) {errors.Add(error);}
         finally
         {
             using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var errors=new List<Exception>();
             // Kill every owned root first: a failed/timed-out wait for one GUI
             // must never leave another test GUI alive with its window/profile.
             foreach(var process in processes)
@@ -216,8 +217,9 @@ internal static class GuiInstanceTests
                 }
             }
             catch(Exception error) when(error is IOException or UnauthorizedAccessException) {errors.Add(error);}
-            if(errors.Count>0)throw new AggregateException("Could not clean up all isolated GUI fixtures.",errors);
         }
+        if(errors.Count==1)ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        if(errors.Count>1)throw new AggregateException("The GUI test and fixture cleanup reported failures.",errors);
     }
 
     private static string TestExecutable()

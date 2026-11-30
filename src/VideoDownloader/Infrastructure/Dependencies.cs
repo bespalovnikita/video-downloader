@@ -67,8 +67,8 @@ public static class DependencyCenter
         // Read both pipes through EOF after cancellation too. Returning while
         // the updater is still replacing bytes would let a new download start
         // against a changing executable.
-        var stdout=process.StandardOutput.ReadToEndAsync();
-        var stderr=process.StandardError.ReadToEndAsync();
+        var stdout=process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr=process.StandardError.ReadToEndAsync(CancellationToken.None);
         try
         {
             await process.WaitForExitAsync(token).ConfigureAwait(false);

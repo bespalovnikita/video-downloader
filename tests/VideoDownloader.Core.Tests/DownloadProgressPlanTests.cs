@@ -4,7 +4,7 @@ internal static class DownloadProgressPlanTests
 {
     internal static void Run()
     {
-        static void Require(bool value,string reason){if(!value)throw new Exception(reason);}
+        static void Require(bool value,string reason){if(!value)throw new InvalidOperationException(reason);}
         static YtDlpOutputEvent.Plan Plan(string json)=>(YtDlpOutputEvent.Plan)YtDlpOutputParser.Parse("__VD_PLAN__:"+json)!;
         static YtDlpOutputEvent.Progress Sample(string component,double percent)=>
             (YtDlpOutputEvent.Progress)YtDlpOutputParser.Parse($"__VD_PROGRESS__|{percent.ToString(System.Globalization.CultureInfo.InvariantCulture)}%|1KiB/s|1|50|100|{component}|none|mp4a")!;
