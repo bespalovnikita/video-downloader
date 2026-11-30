@@ -37,9 +37,6 @@ internal sealed partial class UiScenario
                 loadedPoll.Start();try{Dispatcher.PushFrame(loadedFrame);}finally{loadedPoll.Stop();}
             }
             Require(Ready(),"The actual tooltip window must be loaded and active before native hover.");
-            MoveToNeutralArea();
-            RequireNeutralHover();
-
             // Keep one HWND and move between two points inside its client area.
             // A leave message queued while closing a window must not cancel the next hover.
             foreach(string mode in new[]{"default","explicit shorter","bound maximum"})RunCase(mode);
@@ -57,13 +54,17 @@ internal sealed partial class UiScenario
             _=WaveformMouseInput.SendMessage(hwnd,0x0200,0,(point.Y<<16)|(point.X&0xffff));
         }
 
-        void MoveToNeutralArea()=>Move(host.PointToScreen(new Point(5,5)));
+        void MoveToNeutralArea()=>Move(host.PointToScreen(new Point(24,host.ActualHeight/2)));
 
-        void RequireNeutralHover()
+        void EstablishNeutralHover(string mode)
         {
-            // Let any queued native input settle before relying on WPF's input state.
+            // Input queued by popup teardown can clear WPF's mouse-over state.
+            // Send a fresh move after that input has drained, even when the OS
+            // cursor is already at the target.
+            window.Dispatcher.Invoke(MoveToNeutralArea,DispatcherPriority.ContextIdle);
             window.Dispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
-            Require(host.IsMouseDirectlyOver,"WPF MouseDevice must acknowledge the neutral area inside the tooltip window.");
+            Require(host.IsMouseDirectlyOver,
+                $"WPF MouseDevice must acknowledge the neutral area before the {mode} case. Directly over: {Mouse.DirectlyOver?.GetType().Name??"nothing"}. Cursor: {System.Windows.Forms.Cursor.Position}.");
         }
 
         void RunCase(string mode)
@@ -123,7 +124,7 @@ internal sealed partial class UiScenario
             try
             {
                 host.Children.Add(button);host.UpdateLayout();
-                RequireNeutralHover();
+                EstablishNeutralHover(mode);
                 Require(button.IsLoaded && button.IsVisible,"The tooltip owner must be loaded and laid out before native hover.");
                 Record("owner ready");
                 // A separate timeout closes only this fixture tooltip through a
@@ -158,7 +159,6 @@ internal sealed partial class UiScenario
                     closeDeadline.Start();try{Dispatcher.PushFrame(closedFrame);}finally{closeDeadline.Stop();}
                 }
                 Require(closes>0 && !tooltip.IsOpen,"Moving the real pointer away must finish closing the native tooltip.");
-                RequireNeutralHover();
             }
             finally
             {
