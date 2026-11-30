@@ -16,8 +16,8 @@ TRANSFER_MARKER = "[__VD_TRANSFER__]"
 FILE_MARKER = "__VD_FILE__:"
 REMOTE_PLAN_MARKER = "__VD_REMOTE_PLAN__:"
 PROCESSING_MARKER = "__VD_PROCESSING__"
-LATE_PROGRESS_THRESHOLD = 90
-LATE_RETRY_DELAYS = (5, 10, 20)
+LATE_PROGRESS_THRESHOLD = 80
+LATE_RETRY_DELAYS = (5, 10) + (20,) * 8
 FORMAT_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 PERMANENT_ERROR = re.compile(
     r"\bhttp(?:\s+error)?\s+(?:400|401|403|404|405|410|451)\b|private video|sign in|login required|"
