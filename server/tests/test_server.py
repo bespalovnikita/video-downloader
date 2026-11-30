@@ -540,8 +540,19 @@ class ServerIntegrationTests(unittest.TestCase):
         media = (self.directory / "fixture.mp4").read_bytes()
         store = JobStore(self.directory / "data", yt_dlp="fixture-engine", max_concurrent=1, disk_reserve=64 * MIB)
         child = store._child
+        wait_for_retry = store._wait_for_retry
         launches = {}
-        first_cancelled_transfer = threading.Event()
+        retry_delays = {}
+        cancelled_job = "c" * 32
+        cancellation_ready = threading.Event()
+
+        def wait(job_id, delay):
+            retry_delays.setdefault(job_id, []).append(delay)
+            if job_id == cancelled_job:
+                cancellation_ready.set()
+                wait_for_retry(job_id, delay)
+            else:
+                wait_for_retry(job_id, 0.01)
 
         @contextmanager
         def fixture(job_id, command):
@@ -560,11 +571,11 @@ class ServerIntegrationTests(unittest.TestCase):
                 lines[0] = '__VD_REMOTE_PLAN__:{"requested_formats.:.format_id":["v","a"]}'
                 lines.append('__VD_PROGRESS__:100%|v')
             elif attempt == 1:
-                percent = "90.0" if case == "boundary" else "91.2"
+                percent = "80.0" if case == "boundary" else "80.5"
                 lines.append(f'__VD_PROGRESS__:{percent}%|mp4')
             if attempt == 1 and case != "missing":
                 partial.write_bytes(media[:-16])
-            succeeded = case == "recover" and attempt == 4
+            succeeded = case == "recover" and attempt == 11
             if succeeded:
                 with partial.open("ab") as file:
                     file.write(media[-16:])
@@ -578,15 +589,13 @@ class ServerIntegrationTests(unittest.TestCase):
                     lines.append("ERROR: HTTP Error 403: Forbidden; connection reset")
                 else:
                     lines.extend(("ERROR:", "[download] Got error: HTTP Error 503: Service Unavailable. Giving up after 3 retries"))
-            if case == "cancelled":
-                first_cancelled_transfer.set()
             yield SimpleNamespace(stdout=io.StringIO("\n".join(lines) + "\n"), wait=lambda: 0 if succeeded else 1)
 
         options = RemoteOptions("Best", "Auto", "Auto", False, False)
         try:
-            with mock.patch.object(store, "_child", fixture), mock.patch("media_runner.LATE_RETRY_DELAYS", (0.01, 0.02, 0.04)):
+            with mock.patch.object(store, "_child", fixture), mock.patch.object(store, "_wait_for_retry", wait):
                 for index, (case, expected_state, expected_attempts) in enumerate((
-                    ("recover", "completed", 4), ("exhausted", "failed", 4), ("boundary", "failed", 1),
+                    ("recover", "completed", 11), ("exhausted", "failed", 11), ("boundary", "failed", 1),
                     ("missing", "failed", 1), ("component", "failed", 1), ("denied", "failed", 1), ("processing", "failed", 1),
                 ), 1):
                     with self.subTest(case=case):
@@ -598,6 +607,7 @@ class ServerIntegrationTests(unittest.TestCase):
                             time.sleep(0.02)
                         self.assertEqual(store.get_remote(job)["state"], expected_state)
                         self.assertEqual(len(launches[job]), expected_attempts)
+                        self.assertEqual(retry_delays.get(job, []), [5, 10] + [20] * 8 if expected_attempts == 11 else [])
                         for data, command in launches[job][1:]:
                             self.assertEqual(data, media[:-16])
                             self.assertIn("--continue", command)
@@ -607,18 +617,16 @@ class ServerIntegrationTests(unittest.TestCase):
                             with handle:
                                 self.assertEqual(handle.read(), media)
                             self.assertTrue(store.receive_remote(job))
-                with mock.patch("media_runner.LATE_RETRY_DELAYS", (30, 30, 30)):
-                    job = "c" * 32
-                    store.put_remote(job, "https://example.test/cancelled", options)
-                    self.assertTrue(first_cancelled_transfer.wait(5))
-                    store.cancel_remote(job)
-                    deadline = time.monotonic() + 3
-                    stage = self.directory / "data" / "staging" / job
-                    while stage.exists():
-                        self.assertLess(time.monotonic(), deadline, "Cancellation must interrupt the retry delay.")
-                        time.sleep(0.02)
-                    self.assertEqual(store.get_remote(job)["state"], "cancelled")
-                    self.assertEqual(len(launches[job]), 1)
+                store.put_remote(cancelled_job, "https://example.test/cancelled", options)
+                self.assertTrue(cancellation_ready.wait(5))
+                store.cancel_remote(cancelled_job)
+                deadline = time.monotonic() + 3
+                stage = self.directory / "data" / "staging" / cancelled_job
+                while stage.exists():
+                    self.assertLess(time.monotonic(), deadline, "Cancellation must interrupt the retry delay.")
+                    time.sleep(0.02)
+                self.assertEqual(store.get_remote(cancelled_job)["state"], "cancelled")
+                self.assertEqual(len(launches[cancelled_job]), 1)
         finally:
             store.close()
 

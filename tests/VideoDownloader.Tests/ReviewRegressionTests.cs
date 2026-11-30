@@ -39,11 +39,12 @@ internal static class ReviewRegressionTests
             if(!url.EndsWith("no-part",StringComparison.Ordinal))File.WriteAllText(partial,launch.ToString(System.Globalization.CultureInfo.InvariantCulture));
             if(launch==1)
             {
-                string percent=url.EndsWith("boundary",StringComparison.Ordinal)?"90":"90.5";
+                bool boundary=url.EndsWith("boundary",StringComparison.Ordinal);
+                string percent=boundary?"80":"80.5";
                 Console.WriteLine("__VD_PLAN__:{\"id\":\"fixture\",\"format_id\":\"video\"}");
-                Console.WriteLine($"__VD_PROGRESS__|{percent}%|1KiB/s|1|90|100|fixture:video");
+                Console.WriteLine($"__VD_PROGRESS__|{percent}%|1KiB/s|1|{(boundary?800:805)}|1000|fixture:video");
             }
-            if(launch==5 && url.EndsWith("recover",StringComparison.Ordinal))
+            if(launch==14 && url.EndsWith("recover",StringComparison.Ordinal))
             {
                 string result=Path.Combine(stage,"fixture.mp4");
                 File.Move(partial,result);
@@ -495,9 +496,9 @@ internal static class ReviewRegressionTests
                 }
             });
 
-            await Check("only a resumable transfer past 90% spends the extra retry budget",async directory=>
+            await Check("only a resumable transfer past 80% spends the ten extra retries",async directory=>
             {
-                foreach(var (name,expectedRetries) in new[]{("recover",4),("exhausted",6),("boundary",3),("no-part",3),("denied",0),("processing",0)})
+                foreach(var (name,expectedRetries) in new[]{("recover",13),("exhausted",13),("boundary",3),("no-part",3),("denied",0),("processing",0)})
                 {
                     var data=new AppPersistence(Path.Combine(directory,name,"profile"));
                     var row=new DownloadItem{Url=FixtureBase+"late-transfer-"+name};
@@ -508,7 +509,7 @@ internal static class ReviewRegressionTests
                     await using var coordinator=new DownloadCoordinator(TestExecutable(),data,options,item=>
                     {
                         if(item.State is ("Retrying" or "Starting") && retries>0 && name is ("recover" or "exhausted"))
-                            progressKept&=item.Progress>89;
+                            progressKept&=item.Progress>79;
                     },message=>
                     {
                         if(message.StartsWith("Transient error on ",StringComparison.Ordinal))retries++;
@@ -517,10 +518,10 @@ internal static class ReviewRegressionTests
                     await coordinator.RunAsync().WaitAsync(TimeSpan.FromSeconds(20));
                     Require(retries==expectedRetries && progressKept,$"Incorrect retry budget or progress for {name}: {retries}");
                     Require(row.Status==(name=="recover"?"Completed":"Failed"),$"Incorrect transfer result for {name}");
-                    if(name=="recover")Require(File.ReadAllText(row.Path)=="5","The fifth invocation must resume the same staging file and publish it.");
+                    if(name=="recover")Require(File.ReadAllText(row.Path)=="14","The final invocation must resume the same staging file and publish it.");
                     if(name=="exhausted")
                     {
-                        Require(row.ResumeState?.RetainedAfterFailure==true && File.ReadAllText(Path.Combine(row.StageDir,"fixture.mp4.part"))=="7",
+                        Require(row.ResumeState?.RetainedAfterFailure==true && File.ReadAllText(Path.Combine(row.StageDir,"fixture.mp4.part"))=="14",
                             "An exhausted retry budget must keep the same partial for explicit continuation.");
                     }
                     if(row.ResumeState is not null)DownloadResumeStore.DeleteRetained(row);

@@ -267,9 +267,9 @@ internal static class RemoteDownloadClientTests
 
     private static async Task RetryLateServerTransferAsync(string root,CancellationToken token)
     {
-        foreach(var (split,shouldRecover) in new[]{(120,true),(115,false)})
+        foreach(var (split,shouldRecover,expectedAttempts) in new[]{(103,true,14),(103,false,14),(102,false,4)})
         {
-            var persistence=new AppPersistence(Path.Combine(root,$"late-{split}"));
+            var persistence=new AppPersistence(Path.Combine(root,$"late-{split}-{shouldRecover}"));
             int transfers=0;
             using var client=Client(persistence,(request,_)=>
             {
@@ -280,7 +280,7 @@ internal static class RemoteDownloadClientTests
                 if(++transfers==1)return Task.FromResult(FileResponse(Media[..split],HttpStatusCode.OK,Media.Length));
                 Require(request.Headers.Range?.ToString()==$"bytes={split}-{Media.Length-1}" &&
                     request.Headers.IfRange?.EntityTag?.Tag==Tag,"Every additional attempt must preserve the validated offset.");
-                if(transfers<7)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                if(!shouldRecover || transfers<expectedAttempts)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
                 return Task.FromResult(FileResponse(Media[split..],HttpStatusCode.PartialContent,Media.Length-split,split));
             },new RetryTestClock());
             await client.PrepareAsync(token);
@@ -289,13 +289,13 @@ internal static class RemoteDownloadClientTests
             if(shouldRecover)
             {
                 var result=await download;
-                Require(transfers==7 && File.ReadAllBytes(result.MediaPath).SequenceEqual(Media),
+                Require(transfers==expectedAttempts && File.ReadAllBytes(result.MediaPath).SequenceEqual(Media),
                     "A late VPS pickup must use the additional attempts and publish the exact resumed file.");
             }
             else
             {
-                await RefusesAsync<HttpRequestException>(()=>download,"A transfer below 90% must exhaust the standard retry budget.");
-                Require(transfers==4,"The early transfer must use only three retries.");
+                await RefusesAsync<HttpRequestException>(()=>download,"A transfer must fail when it exhausts its retry budget.");
+                Require(transfers==expectedAttempts,"The retry budget must match the saved transfer percentage.");
             }
         }
     }
