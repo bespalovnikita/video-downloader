@@ -1,0 +1,13 @@
+{
+  "legacyCapabilities": { "version": 1, "maxConcurrent": 2 },
+  "legacyOptions": {
+    "quality": "Best",
+    "container": "Auto",
+    "videoCodec": "Auto",
+    "embedMetadata": false,
+    "embedChapters": false
+  },
+  "unclaimedLimitBytes": 15000000000,
+  "retentionSeconds": 86400,
+  "protectedSeconds": 3600
+}

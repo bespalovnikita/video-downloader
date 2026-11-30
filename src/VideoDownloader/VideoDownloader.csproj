@@ -18,6 +18,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="VideoDownloader.Tests" />
     <InternalsVisibleTo Include="VideoDownloader.UiTests" />
+    <InternalsVisibleTo Include="VideoDownloader.VpsContractTests" />
     <Content Include="UI\Views\MainWindow.xaml" Link="ui\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="UI\Views\DuplicateDownloadDialog.xaml" Link="ui\DuplicateDownloadDialog.xaml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="UI\Views\SubscriptionsWindow.xaml" Link="ui\SubscriptionsWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
