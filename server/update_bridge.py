@@ -9,7 +9,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-
 UPDATER_TIMEOUT = 1.5
 MAX_SNAPSHOT_BYTES = 16 * 1024
 

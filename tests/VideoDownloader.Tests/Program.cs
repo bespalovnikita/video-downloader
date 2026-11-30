@@ -75,7 +75,7 @@ await ReviewRegressionTests.RunAsync();
 
 static void Assert(bool value,string why)
 {
-    if (!value) throw new Exception(why);
+    if (!value) throw new InvalidOperationException(why);
 }
 static void Refuses(Action action,string why)
 {

@@ -1,7 +1,6 @@
 import fcntl
 import io
 import json
-import os
 import socket
 import sys
 import tarfile
@@ -12,11 +11,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from host_updater import (  # noqa: E402
-    Config, ComposeProject, ControlServer, Deployment, HostUpdater, RELEASE_URL, REPOSITORY_URL,
-    ReleaseSource, UpdateError, UpdateState, extract_server, read_json, read_stable_release, write_json,
+    RELEASE_URL,
+    REPOSITORY_URL,
+    ComposeProject,
+    Config,
+    ControlServer,
+    Deployment,
+    HostUpdater,
+    ReleaseSource,
+    UpdateError,
+    UpdateState,
+    extract_server,
+    read_json,
+    read_stable_release,
+    write_json,
 )
 
 

@@ -314,7 +314,7 @@ internal static class LifecycleRegressionTests
                 "A plausible PNG signature without an image frame must be rejected before accepting a valid backup");
             var onlyDamaged=await Fetch("preview-only-damaged",Metadata(address+"/damaged.png"));
             Require(onlyDamaged.Data.ThumbnailBase64.Length==0,"An undecodable cover must remain a text-only successful preview");
-            using(var textReader=new PreviewService("unused",data,()=>"",_=>throw new Exception("A valid text-only cache must not refetch"),_=>{}))
+            using(var textReader=new PreviewService("unused",data,()=>"",_=>throw new InvalidOperationException("A valid text-only cache must not refetch"),_=>{}))
                 Require(textReader.Get(Prefix+"preview-only-damaged")?.Title=="Thumbnail fixture",
                     "A fresh image failure must stay cacheable without an endless retry loop");
             var missing=await Fetch("preview-missing",Metadata(""));

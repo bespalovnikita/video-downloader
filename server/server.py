@@ -11,9 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from queue_worker import JobStore, MIB, REMOTE_RESULT_EXPIRED, RemoteOptions, RemoteResultExpired
+from queue_worker import (
+    MIB,
+    REMOTE_RESULT_EXPIRED,
+    JobStore,
+    RemoteOptions,
+    RemoteResultExpired,
+)
 from update_bridge import UpdateBridge
-
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {
@@ -442,7 +447,7 @@ def stop_server(_signal, _frame):
 def main():
     user = os.environ.get("VD_SERVER_USER", "downloader")
     password = os.environ.get("VD_SERVER_PASSWORD", "")
-    credentials = f"{user}:{password}".encode("utf-8")
+    credentials = f"{user}:{password}".encode()
     if not user or ":" in user or not password or len(credentials) > 3072:
         raise SystemExit("Укажите VD_SERVER_USER и VD_SERVER_PASSWORD для входа.")
     if any(char < 32 or char == 127 for char in credentials):

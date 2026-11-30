@@ -183,7 +183,7 @@ internal static class ErrorMessagesTests
                 (new IOException("Undocumented yt-dlp failure"),"Исходная диагностика"),
                 (new Win32Exception(5,"Undocumented OS failure"),"Нет прав"),
                 (new ArgumentException("Undocumented option failure"),"параметры"),
-                (new Exception("Undocumented failure"),"Исходная диагностика")
+                (new InvalidOperationException("Undocumented failure"),"Исходная диагностика")
             };
             foreach(var (error,expected) in typed)
                 Require(ErrorMessages.ForException(error).Contains(expected,StringComparison.OrdinalIgnoreCase),

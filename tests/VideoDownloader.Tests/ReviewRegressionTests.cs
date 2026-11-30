@@ -29,7 +29,7 @@ internal static class ReviewRegressionTests
             return true;
         }
         int outputIndex = Array.IndexOf(args, "-o");
-        if (outputIndex < 0 || outputIndex + 1 >= args.Length) throw new Exception("Missing fixture output path");
+        if (outputIndex < 0 || outputIndex + 1 >= args.Length) throw new InvalidOperationException("Missing fixture output path");
         string stage = Path.GetDirectoryName(args[outputIndex + 1])!;
         Directory.CreateDirectory(stage);
         if(url.StartsWith(FixtureBase+"late-transfer-",StringComparison.Ordinal))
@@ -137,7 +137,7 @@ internal static class ReviewRegressionTests
             string directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try { await test(directory); Console.WriteLine("PASS: " + name); }
-            catch (Exception error) { failures.Add(new Exception(name, error)); Console.WriteLine($"FAIL: {name}: {error.Message}"); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(name, error)); Console.WriteLine($"FAIL: {name}: {error.Message}"); }
         }
         try
         {
@@ -421,7 +421,7 @@ internal static class ReviewRegressionTests
                         "Metadata without image candidates must log that reason and its video, without an unrelated background-thread error.");
                 }
                 using (var newService = new PreviewService("nonexistent", data, () => "",
-                    _ => throw new Exception("Already cached preview must not refetch"), _ => { }))
+                    _ => throw new InvalidOperationException("Already cached preview must not refetch"), _ => { }))
                 {
                     Require(newService.Get(url)?.Title == "Native preview works",
                         "Cached metadata must survive a service restart for 72 hours.");

@@ -101,7 +101,7 @@ internal static class SubscriptionScannerTests
             string directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try { await test(directory); Console.WriteLine("PASS: " + name); }
-            catch (Exception error) { failures.Add(new Exception(name, error)); Console.WriteLine($"FAIL: {name}: {error.Message}"); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(name, error)); Console.WriteLine($"FAIL: {name}: {error.Message}"); }
         }
         try
         {

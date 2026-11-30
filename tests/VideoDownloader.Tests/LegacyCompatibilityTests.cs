@@ -70,7 +70,7 @@ internal static class LegacyCompatibilityTests
         byte[] checkpointBytes = File.ReadAllBytes(data.SessionPath);
         byte[] eventBytes = File.ReadAllBytes(events);
 
-        var restored = data.Restore() ?? throw new Exception("Legacy session fixture was not restored");
+        var restored = data.Restore() ?? throw new InvalidOperationException("Legacy session fixture was not restored");
         Require(!restored.LegacyEngineWasActive && restored.Queue.Count == 6, "A stopped legacy engine must restore every fixture row");
         var options = restored.Settings;
         Require(options.Profile == "Music MP3" && options.AudioOnly && !options.Archive && options.ShowVideoTitles &&
@@ -194,7 +194,7 @@ internal static class LegacyCompatibilityTests
         Materialize("preview-v1.json", path, new Dictionary<string, string>
         { ["CACHE_SAVED_AT_UTC"] = DateTime.UtcNow.AddHours(-1).ToString("O") });
         byte[] before = File.ReadAllBytes(path);
-        using (var previews = new PreviewService("unused-legacy-test-tool", data, () => "", _ => throw new Exception("A cache-only read must not fetch metadata"), _ => { }))
+        using (var previews = new PreviewService("unused-legacy-test-tool", data, () => "", _ => throw new InvalidOperationException("A cache-only read must not fetch metadata"), _ => { }))
         {
             var cached = previews.Get(ExactUrl);
             Require(cached?.Title == "Название из прежнего кеша" && cached.Uploader == "Название канала" &&

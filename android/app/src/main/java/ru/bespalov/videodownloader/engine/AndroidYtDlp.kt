@@ -368,7 +368,7 @@ class AndroidYtDlp internal constructor(context: Context, private val runtimeUpd
                 var aria2cConfirmed = false
                 var highWaterMark = 0L
                 var ariaError: String? = null
-                try {
+                val failure = try {
                     execute("speed-debug-${UUID.randomUUID()}", request(url, arguments,
                         sampleCookies), SpeedDebug.BUDGET_MILLIS, 4 * 1024 * 1024) { line ->
                         if (compareAria2c) SpeedDebug.pairedFormat(line)?.let {
@@ -400,15 +400,19 @@ class AndroidYtDlp internal constructor(context: Context, private val runtimeUpd
                     if (compareAria2c && !useAria2c && actual == null) {
                         throw EngineException("Не удалось зафиксировать формат HTTPS.")
                     }
+                    null
                 } catch (error: EngineException) {
                     val unsupported = compareAria2c && !useAria2c && actual == null &&
                         DownloadRetryBoundary().decide(error.message.orEmpty(), 1, true) == DownloadRetryDecision.LOWER_QUALITY
-                    if (!unsupported) throw error
-                } finally {
-                    // Errors emitted by aria2c itself can precede a successful yt-dlp exit or a trial timeout.
-                    ariaError?.let { throw EngineException(it) }
-                    if (aria2cConfirmed && actual == expected) counter.observe("aria2c", highWaterMark)
+                    error.takeUnless { unsupported }
+                } catch (error: Exception) {
+                    error
                 }
+                if (ariaError == null && aria2cConfirmed && actual == expected) counter.observe("aria2c", highWaterMark)
+                if (failure is CancellationException) currentCoroutineContext().ensureActive()
+                // aria2c can emit the cause before yt-dlp exits or the trial times out.
+                ariaError?.let { throw EngineException(it, failure) }
+                failure?.let { throw it }
             }
         } finally {
             SpeedDebug.removeStage(root)

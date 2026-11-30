@@ -225,7 +225,11 @@ class LiveQueueInstrumentedTest {
     private fun hash(uri: String): String = context.contentResolver.openInputStream(Uri.parse(uri))!!.use { input ->
         val hash = MessageDigest.getInstance("SHA-256")
         val bytes = ByteArray(8192)
-        while (true) { val count = input.read(bytes); if (count < 0) break; hash.update(bytes, 0, count) }
+        while (true) {
+            val count = input.read(bytes)
+            if (count < 0) break
+            hash.update(bytes, 0, count)
+        }
         hash.digest().joinToString("") { "%02x".format(it) }
     }
     private fun cleanup(urls: Set<String>, settings: Settings, sources: Set<String> = emptySet()) {

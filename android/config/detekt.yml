@@ -1,0 +1,17 @@
+comments:
+  active: false
+complexity:
+  active: false
+naming:
+  active: false
+performance:
+  active: false
+style:
+  active: false
+
+exceptions:
+  # Boundaries handle failures from Android providers and native processes.
+  InstanceOfCheckForException:
+    active: false
+  TooGenericExceptionCaught:
+    active: false

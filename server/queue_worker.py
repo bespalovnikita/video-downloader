@@ -20,7 +20,6 @@ from urllib.parse import urlsplit
 from media_runner import COLLECTION_ERROR, DownloadError, MediaRunner, RemoteOptions
 from update_bridge import WorkGate
 
-
 LOGGER = logging.getLogger(__name__)
 REMOTE_JOB_ID = re.compile(r"[0-9a-f]{32}")
 MIB = 1024 * 1024

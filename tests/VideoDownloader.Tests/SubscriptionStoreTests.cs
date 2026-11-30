@@ -31,7 +31,7 @@ internal static class SubscriptionStoreTests
 
     private static void Assert(bool value, string reason)
     {
-        if (!value) throw new Exception(reason);
+        if (!value) throw new InvalidOperationException(reason);
     }
 
     private static void Refuses(Action operation, string reason)

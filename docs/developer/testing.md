@@ -16,6 +16,16 @@
 
 После любого push в `main`, включая документацию, общий workflow запускает Windows и Android CI с последующей [публикацией единого релиза](releases.md) при успешных проверках и подписи APK. Android CI вызывается через `workflow_call` для того же SHA.
 
+## Линтеры
+
+Запускай проверку затронутой части приложения до открытия PR. В GitHub Actions ошибки линтеров останавливают проверку ветки.
+
+| Часть проекта | Проверка и локальный запуск |
+| --- | --- |
+| Windows и .NET-тесты | Встроенные анализаторы Roslyn проверяют надёжность, безопасность и использование API. Они запускаются при сборке и внутри `pwsh -NoProfile -File scripts/build.ps1 -Task Test`. Предупреждения сборки считаются ошибками. |
+| Android | Detekt проверяет Kotlin в `:app` и `:core`, включая тесты. Из `android/` выполни `./gradlew :detekt` или `.\gradlew.bat :detekt` на Windows. Настройки находятся в [detekt.yml](../../android/config/detekt.yml). |
+| Сервер | Ruff проверяет Python-код сервера и серверных тестов. Из корня выполни `python -m pip install -r server/requirements.dev.txt` в окружении разработки, затем `python -m ruff check server`. Правила заданы в [ruff.toml](../../server/ruff.toml). |
+
 ## Резервная копия профиля Windows
 
 [ProfileBackupTests](../../tests/VideoDownloader.Tests/ProfileBackupTests.cs) создаёт и читает настоящие ZIP и профили: проверяет отсутствие cookie/path/ownership canary, точную идентичность URL и счётчики исключений, контрольные суммы, неизвестные/дублированные поля, traversal/ссылки/типы записей, размеры и степень сжатия. Merge/replace проверяются с текущей очередью, локальными файлами, коллизией ID и дописыванием истории без потери прежних байтов. Ошибка и отмена после настоящей первой atomic publication доказывают rollback; отдельный дочерний процесс принудительно завершается до/после commit point, а новый `AppPersistence` обязан восстановить согласованное состояние до чтения. Отдельно проверяются живой владелец, чужое изменение файла, повреждённый профиль/маркер и Windows read-only/sharing failures.
@@ -270,7 +280,7 @@ python tests/pornhub-collector-tests.py
 После [настройки JDK 17 и SDK 35](android-build.md) выполняй команды **из каталога `android/`**. В Windows замени `./gradlew` на `.\gradlew.bat`:
 
 ```bash
-./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :detekt :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
 [`core`-тесты](../../android/core/src/test/) проверяют правила и хранение без Android-устройства, включая [PublicationCleanupTest](../../android/core/src/test/kotlin/ru/bespalov/video/core/PublicationCleanupTest.kt) с точным доказательством успешной публикации. [`App` unit-тесты](../../android/app/src/test/) проверяют приватные пути, аргументы движка и runtime: [BoundedProcessRunnerTest](../../android/app/src/test/java/ru/bespalov/videodownloader/engine/BoundedProcessRunnerTest.kt) — общий бюджет потоков и строки callback до накопления, [RuntimeUpdaterTest](../../android/app/src/test/java/ru/bespalov/videodownloader/engine/RuntimeUpdaterTest.kt) — HTTP-отмену/таймауты, хеш, ZIP/версию и сохранение старого архива. Lint и сборка выявляют платформенные ошибки, но не доказывают поведение установленного APK.
