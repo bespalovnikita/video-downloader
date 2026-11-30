@@ -584,7 +584,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         options = RemoteOptions("Best", "Auto", "Auto", False, False)
         try:
-            with mock.patch.object(store, "_child", fixture), mock.patch("queue_worker.LATE_RETRY_DELAYS", (0.01, 0.02, 0.04)):
+            with mock.patch.object(store, "_child", fixture), mock.patch("media_runner.LATE_RETRY_DELAYS", (0.01, 0.02, 0.04)):
                 for index, (case, expected_state, expected_attempts) in enumerate((
                     ("recover", "completed", 4), ("exhausted", "failed", 4), ("boundary", "failed", 1),
                     ("missing", "failed", 1), ("component", "failed", 1), ("denied", "failed", 1), ("processing", "failed", 1),
@@ -607,7 +607,7 @@ class ServerIntegrationTests(unittest.TestCase):
                             with handle:
                                 self.assertEqual(handle.read(), media)
                             self.assertTrue(store.receive_remote(job))
-                with mock.patch("queue_worker.LATE_RETRY_DELAYS", (30, 30, 30)):
+                with mock.patch("media_runner.LATE_RETRY_DELAYS", (30, 30, 30)):
                     job = "c" * 32
                     store.put_remote(job, "https://example.test/cancelled", options)
                     self.assertTrue(first_cancelled_transfer.wait(5))

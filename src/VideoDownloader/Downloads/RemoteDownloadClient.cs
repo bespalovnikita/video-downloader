@@ -27,7 +27,6 @@ internal enum RemoteDownloadStage { Waiting, WaitingForSpace, Downloading, Recei
 
 internal sealed record RemoteDownloadProgress(RemoteDownloadStage Stage, double Percent, long BytesReceived, long TotalBytes,
     double BytesPerSecond = 0, string? WaitingReason = null);
-internal sealed record LocalVpsRecovery(RemoteDownloadConnection? Connection,string? JobId);
 internal sealed record RemoteDownloadArtifact(string JobId, string MediaPath, string Title, long Size);
 internal sealed class RemoteDownloadUnsupportedException() : IOException("Сервер передал коллекцию в локальную очередь.");
 

@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VD_SERVER_HOST=0.0.0.0 \
     VD_SERVER_PORT=8080
 
-COPY --chmod=0444 server.py queue_worker.py update_bridge.py egress.nft ./
+COPY --chmod=0444 server.py queue_worker.py media_runner.py update_bridge.py egress.nft ./
 COPY --chmod=0444 static/* ./static/
 COPY --chmod=0555 entrypoint.sh ./
 

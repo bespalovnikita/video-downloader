@@ -66,6 +66,7 @@ public sealed partial class NativeWindow : IDisposable
         string? localPosterFfmpegPath=null)
     {
         _window=window;
+        DownloadItem.DispatchPropertyChange=DispatchQueueRowChange;
         _theme=new WindowThemeController(window);
         _storage=persistence??new AppPersistence();
         _remoteDownloadSettingsStore=new RemoteDownloadSettingsStore(Path.GetDirectoryName(_storage.SessionPath)!);
@@ -227,8 +228,7 @@ public sealed partial class NativeWindow : IDisposable
         string title=SessionState.StartedAt.HasValue
             ? DownloadFormat.Tray(metrics.Successful,metrics.Left,metrics.Failed,metrics.Speed,running,paused) : ErrorMessages.Text("Video Downloader | Готово","Video Downloader | Ready");
         _lifecycle.UpdateStatus(title);
-        F<Button>("StartButton").IsEnabled=!running && !_startingSession && !_queueItemActionBusy && !_dependencyOperationRunning && SessionState.Queue.Any(x=>
-            (x.Status is not ("Completed" or "Skipped") || x.RequeueRequested) && x.CanResume);
+        F<Button>("StartButton").IsEnabled=!running && !_startingSession && !_queueItemActionBusy && !_dependencyOperationRunning && SessionState.HasStartableRows;
         var stop=F<Button>("StopButton");
         var pause=F<Button>("PauseButton");
         bool restoreSessionFocus=!running && (stop.IsKeyboardFocusWithin || pause.IsKeyboardFocusWithin);
@@ -237,7 +237,7 @@ public sealed partial class NativeWindow : IDisposable
         // the pointer, and completing a session does not shift the primary CTA.
         stop.Visibility=pause.Visibility=running?Visibility.Visible:Visibility.Hidden;
         pause.Content=paused?ErrorMessages.Text("Продолжить","Resume"):ErrorMessages.Text("Пауза","Pause");
-        F<Button>("RetryFailedButton").IsEnabled=!running && !_dependencyOperationRunning && SessionState.Queue.Any(x=>x.Status=="Failed");
+        F<Button>("RetryFailedButton").IsEnabled=!running && !_dependencyOperationRunning && SessionState.HasFailedRows;
         foreach(string name in new[]{"MoveUpButton","MoveDownButton","ClearQueueButton"})
             F<Button>(name).IsEnabled=!running;
         Q.AllowDrop=!running;
@@ -650,6 +650,14 @@ public sealed partial class NativeWindow : IDisposable
         RefreshMediaSelectionState();
     }
     private void PollClipboard()=>_ingress.PollClipboard();
+    private static void DispatchQueueRowChange(DownloadItem row,string? name)
+    {
+        var dispatcher=System.Windows.Application.Current?.Dispatcher;
+        if(dispatcher is not null && !dispatcher.CheckAccess())
+            _=dispatcher.BeginInvoke(()=>row.NotifyPropertyChange(name));
+        else row.NotifyPropertyChange(name);
+    }
+
     private Task StartAsync(IEnumerable<DownloadItem>? custom=null)=>StartWithConfirmationAsync(custom,null);
     private async Task StartWithConfirmationAsync(IEnumerable<DownloadItem>? custom,IReadOnlySet<DownloadItem>? duplicateConsents,
         DownloadOptions? preparedOptions=null,bool allowRemoteDownloads=true,bool serverOnly=false,RemoteDownloadConnection? reconnect=null)
@@ -677,19 +685,11 @@ public sealed partial class NativeWindow : IDisposable
             return;
         }
         if(SessionState.Coordinator?.IsRunning==true) return;
-        var pending=(custom??SessionState.Queue.Where(i=>i.Status is not ("Completed" or "Skipped") || i.RequeueRequested))
-            .Where(i=>i.CanResume).Distinct().ToList();
+        var plan=SessionState.PlanStart(custom);
+        var pending=plan.Pending;
         if(pending.Count==0)return;
         var options=preparedOptions?.Snapshot()??ReadOptions();
-        var requested=pending.ToDictionary(row=>row,row=>(row.Url,row.Selection,row.ResumeState,row.Status,row.StageDir,row.RunDir,row.RequeueRequested));
-        void RequireCurrentPlan(IEnumerable<DownloadItem> plan)
-        {
-            if(SessionState.Coordinator?.IsRunning==true || plan.Any(row=>!SessionState.Queue.Contains(row) || !row.CanResume ||
-                !requested.TryGetValue(row,out var original) || !string.Equals(row.Url,original.Url,StringComparison.Ordinal) ||
-                row.Selection!=original.Selection || row.ResumeState!=original.ResumeState || row.Status!=original.Status ||
-                row.StageDir!=original.StageDir || row.RunDir!=original.RunDir || row.RequeueRequested!=original.RequeueRequested))
-                throw new InvalidOperationException("Состав очереди или параметры задания изменились. Повторите Start.");
-        }
+        void RequireCurrentPlan(IEnumerable<DownloadItem> rows)=>SessionState.RequireCurrentStart(plan,rows);
         try
         {
             var remoteSettings=reconnect is not null?null:serverOnly
@@ -704,13 +704,7 @@ public sealed partial class NativeWindow : IDisposable
                 throw new InvalidOperationException(ErrorMessages.Text(
                     "Сервер поддерживает отдельные видео со стандартными параметрами. Проверьте формат, фрагмент и дополнительные настройки.",
                     "The server supports individual videos with standard options. Check the format, fragment and advanced settings."));
-            AudioTrackSelection.Validate(options);
-            foreach(var row in pending)row.Selection?.Validate(row.Url,row.ResumeState?.Plan.ToOptions()??options);
-            DependencyCenter.ValidateDownloadTools(_ytDlp);
-            if(!string.IsNullOrWhiteSpace(options.Cookies)&&!File.Exists(options.Cookies))
-                throw new FileNotFoundException("Cookie file is missing.",options.Cookies);
-            if(string.IsNullOrWhiteSpace(options.Output))throw new ArgumentException("Choose an output directory.");
-            OwnedFiles.ValidateTemplate(options.FilenameTemplate);
+            QueueSessionController.ValidateStartTools(_ytDlp,options,pending);
             // A No choice below can remove a completed row from the queue.
             // Join its optional reader before the modal decision can forget it.
             await _preview.CancelLocalPostersAsync(pending);
@@ -726,19 +720,10 @@ public sealed partial class NativeWindow : IDisposable
             if(approved.Count==0 || _closing || _disposed || _appUpdateHandoff || _checkpointReadOnly || RejectProfileBackupMutation())return;
             RequireCurrentPlan(approved);
             options.PinOutputDirectory();
-            await Task.Run(()=>
-            {
-                foreach(var row in approved.Where(row=>row.ResumeState is not null))DownloadResumeStore.ValidateForContinuation(row);
-            });
+            await QueueSessionController.ValidateRetainedRowsAsync(approved);
             if(_closing || _disposed || _appUpdateHandoff || _checkpointReadOnly || RejectProfileBackupMutation())return;
             RequireCurrentPlan(approved);
-            OwnedFiles.NoReparseAncestors(Path.Combine(options.OutputDirectory,"__validation__"));
-            var outputRoots=approved.ToDictionary(row=>row,row=>
-            {
-                string output=row.ResumeState?.Plan.OutputRoot??SubscriptionNames.ResolveOutputDirectory(options.OutputDirectory,row.SubscriptionName);
-                OwnedFiles.NoReparseAncestors(Path.Combine(output,"__validation__"));
-                return output;
-            });
+            var outputRoots=QueueSessionController.ResolveOutputRoots(options,approved);
             if(!await ConfirmDiskSpaceBeforeStartAsync(approved,options,outputRoots))return;
             if(_closing || _disposed || _appUpdateHandoff || _checkpointReadOnly || RejectProfileBackupMutation())return;
             await _preview.CancelLocalPostersAsync(approved);
@@ -748,58 +733,12 @@ public sealed partial class NativeWindow : IDisposable
             if(_closing || _disposed || _appUpdateHandoff || _checkpointReadOnly || RejectProfileBackupMutation())return;
             RequireCurrentPlan(approved);
             if(remoteSettings is {Connection:{ } savedConnection} && (serverOnly || remoteSettings.Enabled))ClearSavedRemoteDownloadPassword(savedConnection);
-            Directory.CreateDirectory(options.OutputDirectory);
-            SessionState.SetOptions(options);
-            // Validate retained staging before resetting any attempt or ownership.
-            foreach(var row in approved.Where(row=>row.StageDir.Length>0 && row.ResumeState is null))
+            SessionState.PrepareToRun(options,approved,outputRoots,serverOnly,SaveCheckpoint);
+            var session=new DownloadCoordinator(_ytDlp,_storage,options,OnRowChanged,Log,trace:_journal.Write);
+            await SessionState.RunPreparedAsync(session,options,approved,()=>{UpdateState();SaveCheckpoint();},Log,result=>
             {
-                try { OwnedFiles.DeleteStage(row.StageDir,row.RunDir);row.StageDir=""; }
-                catch(Exception e) {DownloadCleanup.Failed(row,e.Message);SaveCheckpoint();throw;}
-            }
-            if(serverOnly)options.ServerOnlyRows=approved.ToHashSet();
-            string? serverKey=serverOnly?RemoteDownloadJournal.ConnectionKey(options.RemoteConnection!):null;
-            foreach(var row in approved)
-            {
-                row.ServerDownloadConnectionKey=serverKey;
-                row.RequeueRequested=false;
-                if(row.ResumeState is not null)
-                {
-                    row.Status="Queued";row.State="Queued";row.RawError="";row.Speed="";row.ETA="";
-                    row.AttemptFinished=false;row.DeferredToNextStart=false;
-                    continue;
-                }
-                row.Status="Queued";row.State="Queued";row.RawError="";row.Progress=0;
-                row.Speed="";row.Downloaded="";row.ETA="";row.TransferredBytes=0;
-                // An explicit retry is a new attempt; previous successful files
-                // remain on disk and must never become this attempt's ownership.
-                row.Path="";row.OwnedPaths.Clear();row.CleanupPaths.Clear();
-                row.OutputRoot=outputRoots[row];row.RunDir="";
-                row.AttemptFinished=false;row.DeferredToNextStart=false;
-            }
-            var session=new DownloadCoordinator(_ytDlp,_storage,options,OnRowChanged,
-                Log,trace:_journal.Write);
-            SessionState.Begin(session,options,approved);
-            UpdateState();SaveCheckpoint();
-            Log($"Started {approved.Count} URL(s), parallel={options.Parallel}, quality={options.Quality}.");
-            var running=session.RunAsync();
-            SessionState.TrackTask(running);
-            try { await running; }
-            finally
-            {
-                await session.DisposeAsync();
-                SessionState.End(session);
-                // Results are already on row objects; do not touch other session rows.
-                UpdateState();SaveCheckpoint();
-                var finishedRows=CurrentSessionRows();
-                var done=finishedRows.Count(x=>x.Status=="Completed");
-                var bad=finishedRows.Count(x=>x.Status=="Failed");
-                var remaining=finishedRows.Count(x=>x.Status is not ("Completed" or "Failed"));
-                Log($"Session complete: {done} OK, {bad} failed.");
-                if(!SessionState.Stopping && !_disposed)
-                {
-                    _lifecycle.NotifyCompletion(done,remaining,bad);
-                }
-            }
+                if(!_disposed)_lifecycle.NotifyCompletion(result.Completed,result.Remaining,result.Failed);
+            });
         }
         catch(Exception e)
         {
@@ -807,10 +746,6 @@ public sealed partial class NativeWindow : IDisposable
             if(_closing || _disposed)return;
             MessageBox.Show(_window,DisplayError(e),ErrorMessages.Text("Не удалось начать скачивание","Start failed"),MessageBoxButton.OK,MessageBoxImage.Error);
         }
-    }
-    private void CancelRow(DownloadItem row)
-    {
-        if (SessionState.Coordinator?.IsRunning==true && (row.Status=="Queued" || row.Status=="Running"))SessionState.Coordinator.Cancel(row);
     }
     private async Task RemoveRowsAsync(IEnumerable<DownloadItem> rows)
     {

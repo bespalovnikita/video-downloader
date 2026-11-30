@@ -46,6 +46,18 @@ jobs:
           python -m unittest discover -s server/tests -v
           node --check server/static/app.js
           bash -n server/install-updater.sh
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test the Windows download core on Linux
+        run: dotnet run --project tests/VideoDownloader.Core.Tests/VideoDownloader.Core.Tests.csproj -c Release
+      - name: Verify the Windows client against the live VPS queue
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          dotnet build src/VideoDownloader/VideoDownloader.csproj -c Release -p:EnableWindowsTargeting=true
+          dotnet build tests/VideoDownloader.VpsContractTests/VideoDownloader.VpsContractTests.csproj -c Release
+          python tests/vps-contract.py dotnet tests/VideoDownloader.VpsContractTests/bin/Release/net8.0/VideoDownloader.VpsContractTests.dll
       - name: Validate the Compose configurations
         env:
           VD_SERVER_PASSWORD: docker-ci-fixture-password
@@ -67,6 +79,12 @@ jobs:
             --user "downloader:$VD_SERVER_PASSWORD" http://127.0.0.1:18081/api/update
           curl --fail --silent --show-error --max-time 4 --output /dev/null \
             --user "downloader:$VD_SERVER_PASSWORD" http://127.0.0.1:18081/static/app.js
+          "${compose[@]}" exec -T -u 10001 downloader python -c '
+          import socket
+          with socket.socket() as client:
+              client.settimeout(1)
+              assert client.connect_ex(("127.0.0.1", 8080)) != 0, "Private loopback egress is reachable"
+          '
 
   native:
     runs-on: windows-latest

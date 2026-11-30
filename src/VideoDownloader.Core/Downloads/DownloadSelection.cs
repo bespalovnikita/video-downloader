@@ -22,7 +22,7 @@ public sealed record MediaFormat(string Id,string Extension,int Width,int Height
                 (Fps>0?$" · {Fps:0.###} "+ErrorMessages.Text("кадр/с","FPS"):"") : "аудио";
             string codecs=string.Join(" / ",new[]{HasVideo?VideoCodec:"",HasAudio?AudioCodec:""}.Where(value=>value.Length>0));
             return string.Join(" · ",new[]{Id,Extension,picture,codecs,DynamicRange,Language,
-                EstimatedSizeBytes is {} bytes?(SizeIsApproximate?"≈ ":"")+DisplayValueConverter.Bytes(bytes):"размер неизвестен"}.Where(value=>value.Length>0));
+                EstimatedSizeBytes is {} bytes?(SizeIsApproximate?"≈ ":"")+DownloadFormat.LocalizeDisplay(DownloadFormat.Bytes(bytes)):"размер неизвестен"}.Where(value=>value.Length>0));
         }
     }
 }
@@ -135,7 +135,7 @@ public sealed record DownloadSelection(string Url,DownloadSection? Section=null,
             throw new ArgumentException("Некорректная частота кадров сохранённого выбора.");
         if(FragmentOutputMode is not ("Separate" or "Merged") || AllowMergeReencode && !IsMerged)
             throw new ArgumentException("Некорректный режим сохранения фрагментов.");
-        if(!AppPersistence.ValidUrl(Url) || !string.Equals(Url,url,StringComparison.Ordinal))
+        if(!VideoPageUrl.IsHttpUrl(Url) || !string.Equals(Url,url,StringComparison.Ordinal))
             throw new ArgumentException("Выбор формата и фрагмента относится к другому URL.");
         if(DurationSeconds is {} duration && (!double.IsFinite(duration) || duration<=0 || duration>=TimeSpan.MaxValue.TotalSeconds))
             throw new ArgumentException("Некорректная длительность исходного видео.");

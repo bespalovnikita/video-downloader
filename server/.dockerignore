@@ -1,6 +1,7 @@
 **
 !server.py
 !queue_worker.py
+!media_runner.py
 !update_bridge.py
 !requirements.runtime.txt
 !egress.nft

@@ -128,7 +128,6 @@ internal static class ReviewRegressionTests
 
     internal static async Task RunAsync()
     {
-        DownloadProgressPlanTests.Run();
         string root = Path.Combine(Path.GetTempPath(), "vd-review-regressions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var failures = new List<Exception>();

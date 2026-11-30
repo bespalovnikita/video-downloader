@@ -91,6 +91,16 @@ dotnet run --no-build --configuration Release --project tests/VideoDownloader.Te
 
 В Windows CI эта команда выполняется отдельным шагом **Verify portable updater handoff and restart** после `Publish`. [AppUpdateBootstrapTests](../../tests/VideoDownloader.Tests/AppUpdateBootstrapTests.cs) копирует опубликованный пакет в изолированную установку, запускает временный EXE без соседних DLL, проверяет ожидание исходного процесса, применение пакета, настоящее WPF-окно после перезапуска и сохранность профиля/посторонних файлов.
 
+## Проверки ядра загрузки
+
+Эта команда запускается на Linux и Windows с .NET 8 SDK.
+
+```sh
+dotnet run --project tests/VideoDownloader.Core.Tests/VideoDownloader.Core.Tests.csproj -c Release
+```
+
+Сценарии проверяют выбор заданий и сохранённое согласие на повтор, прогресс отдельных потоков, классификацию сетевых ошибок и задержки, чтение контрольной точки v1 и вызов наблюдателей модели. Windows CI дополнительно запускает реальный WPF и проверяет автономный portable-пакет. [Фикстура v1](../../tests/fixtures/legacy/session-v1.json)
+
 ## Где искать Windows-регрессии
 
 Для «Скачать вне очереди» [OutOfOrderDownloadTests](../../tests/VideoDownloader.Tests/OutOfOrderDownloadTests.cs) держит четыре настоящих дочерних процесса, запускает пятый и шестой до освобождения обычных слотов и проверяет, что завершившиеся временные работники не забирают обычную очередь. Те же сценарии проверяют единственный запуск каждого поколения, историю/публикацию, общую паузу, Cancel/Skip/Resume и Dispose, ожидающий удержанного владельца завершения. Подготовка пути проверяется при отмене, Stop во время удержанной фоновой проверки, изменении строки/поколения и замене подготовленного каталога настоящим чужим файлом до окончательного приёма. [OutOfOrderDownloadUiTests](../../tests/VideoDownloader.UiTests/OutOfOrderDownloadUiTests.cs) открывает настоящее контекстное меню, использует штатный idle Start и подтверждение истории, проверяет повторный клик и остановку сессии внутри модального подтверждения без автоматического нового запуска.
@@ -149,7 +159,7 @@ dotnet run --no-build --configuration Release --project tests/VideoDownloader.Te
 | Настоящее WPF: завершение невыбранной строки, автоматическая галерея с проверкой пикселей, stale/maintenance admission, повтор после обновления компонентов, 330 одновременных завершений, Remove/закрытие с ожиданием читателя и перекрытие Clear/Start во время join | [LocalPosterUiTests](../../tests/VideoDownloader.UiTests/LocalPosterUiTests.cs) |
 | Интервал, часы, сон/backoff, старый/повреждённый JSON, реальные scan/cancel, WPF включение/очередь/трей/выход | [SubscriptionScheduleTests](../../tests/VideoDownloader.Tests/SubscriptionScheduleTests.cs), [SubscriptionScheduleUiTests](../../tests/VideoDownloader.UiTests/SubscriptionScheduleUiTests.cs) |
 | Общее предложение поставить новинки в очередь | [SubscriptionQueueOfferUiTests](../../tests/VideoDownloader.UiTests/SubscriptionQueueOfferUiTests.cs) |
-| Компонентный прогресс и журнал | [DownloadProgressPlanTests](../../tests/VideoDownloader.Tests/DownloadProgressPlanTests.cs), [JournalTests](../../tests/VideoDownloader.Tests/JournalTests.cs), [JournalUiTests](../../tests/VideoDownloader.UiTests/JournalUiTests.cs) |
+| Компонентный прогресс и журнал | [DownloadProgressPlanTests](../../tests/VideoDownloader.Core.Tests/DownloadProgressPlanTests.cs), [JournalTests](../../tests/VideoDownloader.Tests/JournalTests.cs), [JournalUiTests](../../tests/VideoDownloader.UiTests/JournalUiTests.cs) |
 | Диагностика задания: настоящий JSONL, полная идентичность, попытки/параметры координатора, лимиты, приватный ZIP и отмена собственных version-процессов | [JobDiagnosticsTests](../../tests/VideoDownloader.Tests/JobDiagnosticsTests.cs) |
 | Окно диагностики: захваченная строка, фильтры, живые события, копирование, экспорт и закрытие | [JobDiagnosticsUiTests](../../tests/VideoDownloader.UiTests/JobDiagnosticsUiTests.cs) |
 | Перенос очереди | [PortableQueueTests](../../tests/VideoDownloader.Tests/PortableQueueTests.cs), [PortableQueueUiTests](../../tests/VideoDownloader.UiTests/PortableQueueUiTests.cs) |

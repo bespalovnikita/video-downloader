@@ -778,10 +778,9 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                         continuingLateTransfer=bestKnownTransferPercent>DownloadRetryPolicy.LateProgressThreshold &&
                             reportedMedia.IsEmpty && selection?.IsPartial!=true && !options.PreferAria2c &&
                             DownloadResumeStore.HasPartialMedia(item);
-                        int retries=DownloadRetryPolicy.RetryCount(continuingLateTransfer);
-                        if(attempt<retries)
+                        if(YtDlpRetryPolicy.RetryDelaySeconds(attempt,continuingLateTransfer) is int delay)
                         {
-                            int delay=Math.Min(60,5*(1<<attempt));
+                            int retries=DownloadRetryPolicy.RetryCount(continuingLateTransfer);
                             Trace(item,JournalLevel.Warning,"retry_scheduled",$"attempt={attempt+1} next_attempt={attempt+2} quality={DownloadProgressTrace.Quoted(q)} delay_s={delay} error={DownloadProgressTrace.Quoted(err)}");
                             item.State="Retrying";item.Speed="";item.ETA="";
                             item.ProgressDetail=ErrorMessages.Text($"Попытка {attempt+2}/{retries+1} через {delay} с",$"Attempt {attempt+2}/{retries+1} in {delay}s");_changed(item);

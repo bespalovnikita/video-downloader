@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The transport is tested without loading WindowsDesktop. The desktop
+         assembly's platform marker applies to the application as a whole. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/VideoDownloader.Core/VideoDownloader.Core.csproj" />
+    <!-- Build the Windows application first, then exercise its compiled HTTP
+         client from the same Linux host as the real server. -->
+    <Reference Include="VideoDownloader" ExternallyResolved="true"
+               HintPath="../../src/VideoDownloader/bin/$(Configuration)/net8.0-windows/win-x64/VideoDownloader.dll" />
+  </ItemGroup>
+</Project>
