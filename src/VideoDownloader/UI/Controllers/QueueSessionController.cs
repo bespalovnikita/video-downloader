@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Text.Json;
 
 namespace VideoDownloader.Native;
@@ -28,6 +29,100 @@ internal sealed class QueueSessionController
     internal bool Stopping { get; private set; }
     internal long StopVersion { get; private set; }
     internal IReadOnlyCollection<string> Urls=>_urls;
+
+    internal bool HasStartableRows=>Queue.Any(row=>QueueStartPlan.IsOrdinaryStartCandidate(row) && row.CanResume);
+    internal bool HasFailedRows=>Queue.Any(row=>row.Status=="Failed");
+    internal DownloadItem[] FailedRows()=>Queue.Where(row=>row.Status=="Failed").ToArray();
+    internal QueueStartPlan PlanStart(IEnumerable<DownloadItem>? custom)=>new(Queue,custom);
+
+    internal void RequireCurrentStart(QueueStartPlan plan,IEnumerable<DownloadItem> rows)
+    {
+        if(Coordinator?.IsRunning==true || !plan.IsCurrent(Queue,rows))
+            throw new InvalidOperationException("Состав очереди или параметры задания изменились. Повторите Start.");
+    }
+
+    internal static void ValidateStartTools(string ytDlp,DownloadOptions options,IReadOnlyList<DownloadItem> rows)
+    {
+        AudioTrackSelection.Validate(options);
+        foreach(var row in rows)row.Selection?.Validate(row.Url,row.ResumeState?.Plan.ToOptions()??options);
+        DependencyCenter.ValidateDownloadTools(ytDlp);
+        if(!string.IsNullOrWhiteSpace(options.Cookies) && !File.Exists(options.Cookies))
+            throw new FileNotFoundException("Cookie file is missing.",options.Cookies);
+        if(string.IsNullOrWhiteSpace(options.Output))throw new ArgumentException("Choose an output directory.");
+        OwnedFiles.ValidateTemplate(options.FilenameTemplate);
+    }
+
+    internal static Task ValidateRetainedRowsAsync(IReadOnlyList<DownloadItem> rows)=>Task.Run(()=>
+    {
+        foreach(var row in rows.Where(row=>row.ResumeState is not null))DownloadResumeStore.ValidateForContinuation(row);
+    });
+
+    internal static IReadOnlyDictionary<DownloadItem,string> ResolveOutputRoots(DownloadOptions options,IReadOnlyList<DownloadItem> rows)
+    {
+        OwnedFiles.NoReparseAncestors(Path.Combine(options.OutputDirectory,"__validation__"));
+        return rows.ToDictionary(row=>row,row=>
+        {
+            string output=row.ResumeState?.Plan.OutputRoot??SubscriptionNames.ResolveOutputDirectory(options.OutputDirectory,row.SubscriptionName);
+            OwnedFiles.NoReparseAncestors(Path.Combine(output,"__validation__"));
+            return output;
+        });
+    }
+
+    internal void PrepareToRun(DownloadOptions options,IReadOnlyList<DownloadItem> rows,
+        IReadOnlyDictionary<DownloadItem,string> outputRoots,bool serverOnly,Action checkpoint)
+    {
+        Directory.CreateDirectory(options.OutputDirectory);
+        SetOptions(options);
+        // Clear old owned stages before resetting any row or result ownership.
+        foreach(var row in rows.Where(row=>row.StageDir.Length>0 && row.ResumeState is null))
+        {
+            try { OwnedFiles.DeleteStage(row.StageDir,row.RunDir);row.StageDir=""; }
+            catch(Exception e) {DownloadCleanup.Failed(row,e.Message);checkpoint();throw;}
+        }
+        if(serverOnly)options.ServerOnlyRows=rows.ToHashSet();
+        string? serverKey=serverOnly?RemoteDownloadJournal.ConnectionKey(options.RemoteConnection!):null;
+        foreach(var row in rows)
+        {
+            row.ServerDownloadConnectionKey=serverKey;
+            row.RequeueRequested=false;
+            if(row.ResumeState is not null)
+            {
+                row.Status="Queued";row.State="Queued";row.RawError="";row.Speed="";row.ETA="";
+                row.AttemptFinished=false;row.DeferredToNextStart=false;
+                continue;
+            }
+            row.Status="Queued";row.State="Queued";row.RawError="";row.Progress=0;
+            row.Speed="";row.Downloaded="";row.ETA="";row.TransferredBytes=0;
+            // A retry starts new ownership while earlier results stay on disk.
+            row.Path="";row.OwnedPaths.Clear();row.CleanupPaths.Clear();
+            row.OutputRoot=outputRoots[row];row.RunDir="";
+            row.AttemptFinished=false;row.DeferredToNextStart=false;
+        }
+    }
+
+    internal async Task RunPreparedAsync(DownloadCoordinator coordinator,DownloadOptions options,IReadOnlyList<DownloadItem> rows,
+        Action refresh,Action<string> log,Action<QueueSessionResult> finished)
+    {
+        Begin(coordinator,options,rows);
+        refresh();
+        log($"Started {rows.Count} URL(s), parallel={options.Parallel}, quality={options.Quality}.");
+        var running=coordinator.RunAsync();
+        TrackTask(running);
+        try { await running; }
+        finally
+        {
+            await coordinator.DisposeAsync();
+            End(coordinator);
+            refresh();
+            var results=CurrentRows();
+            int completed=results.Count(row=>row.Status=="Completed");
+            int failed=results.Count(row=>row.Status=="Failed");
+            log($"Session complete: {completed} OK, {failed} failed.");
+            if(!Stopping)finished(new(completed,results.Length-completed-failed,failed));
+        }
+    }
+
+    internal readonly record struct QueueSessionResult(int Completed,int Remaining,int Failed);
 
     internal void SetOptions(DownloadOptions options)=>Options=options;
     internal void AttachCoordinator(DownloadCoordinator? coordinator)=>Coordinator=coordinator;
@@ -237,8 +332,17 @@ internal sealed class QueueSessionController
     internal void MarkStopping(){Stopping=true;StopVersion++;}
     internal void Stop()
     {
-        MarkStopping();Coordinator?.Stop();
+        MarkStopping();CancelWorkers();
     }
+
+    internal void CancelWorkers(bool preserveRemoteAssignments=false)=>Coordinator?.Stop(preserveRemoteAssignments);
+
+    internal async Task JoinAfterExitRequestAsync()
+    {
+        CancelWorkers(preserveRemoteAssignments:true);
+        if(RunningTask is {} running)await running;
+    }
+
     internal void Pause()=>Coordinator?.Pause(!Coordinator.IsPaused);
 
     // Reports a final transition once; repeated worker notifications still
