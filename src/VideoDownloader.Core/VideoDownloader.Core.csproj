@@ -4,6 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>VideoDownloader.Native</RootNamespace>
+    <!-- Keep library symbols inside the bundled assembly and preserve the
+         updater's portable-package file layout. -->
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="VideoDownloader" />
