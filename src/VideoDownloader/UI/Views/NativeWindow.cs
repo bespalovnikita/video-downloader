@@ -66,6 +66,7 @@ public sealed partial class NativeWindow : IDisposable
         string? localPosterFfmpegPath=null)
     {
         _window=window;
+        DownloadItem.DispatchPropertyChange=DispatchQueueRowChange;
         _theme=new WindowThemeController(window);
         _storage=persistence??new AppPersistence();
         _remoteDownloadSettingsStore=new RemoteDownloadSettingsStore(Path.GetDirectoryName(_storage.SessionPath)!);
@@ -649,6 +650,14 @@ public sealed partial class NativeWindow : IDisposable
         RefreshMediaSelectionState();
     }
     private void PollClipboard()=>_ingress.PollClipboard();
+    private static void DispatchQueueRowChange(DownloadItem row,string? name)
+    {
+        var dispatcher=System.Windows.Application.Current?.Dispatcher;
+        if(dispatcher is not null && !dispatcher.CheckAccess())
+            _=dispatcher.BeginInvoke(()=>row.NotifyPropertyChange(name));
+        else row.NotifyPropertyChange(name);
+    }
+
     private Task StartAsync(IEnumerable<DownloadItem>? custom=null)=>StartWithConfirmationAsync(custom,null);
     private async Task StartWithConfirmationAsync(IEnumerable<DownloadItem>? custom,IReadOnlySet<DownloadItem>? duplicateConsents,
         DownloadOptions? preparedOptions=null,bool allowRemoteDownloads=true,bool serverOnly=false,RemoteDownloadConnection? reconnect=null)

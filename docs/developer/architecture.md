@@ -49,7 +49,7 @@ flowchart TB
 | Запуск, единственный экземпляр и передача аргументов | [Program.cs](../../src/VideoDownloader/Program.cs) |
 | Импорт и буфер обмена | [InputIngressController.cs](../../src/VideoDownloader/UI/Controllers/InputIngressController.cs) |
 | Связывание UI и команд | [NativeWindow.cs](../../src/VideoDownloader/UI/Views/NativeWindow.cs) |
-| Очередь, запуск выбранных заданий и статистика сессии | [QueueSessionController.cs](../../src/VideoDownloader/UI/Controllers/QueueSessionController.cs), [QueueStartPlan.cs](../../src/VideoDownloader/Downloads/QueueStartPlan.cs) |
+| Очередь, запуск выбранных заданий и статистика сессии | [QueueSessionController.cs](../../src/VideoDownloader/UI/Controllers/QueueSessionController.cs), [QueueStartPlan.cs](../../src/VideoDownloader.Core/Downloads/QueueStartPlan.cs) |
 | Поиск и фильтры представления очереди | [QueueFilterController.cs](../../src/VideoDownloader/UI/Controllers/QueueFilterController.cs), [NativeWindow.QueueFilters.cs](../../src/VideoDownloader/UI/Views/NativeWindow.QueueFilters.cs) |
 | Порядок активных строк в списке загрузок | [DownloadsViewController.cs](../../src/VideoDownloader/UI/Controllers/DownloadsViewController.cs) |
 | Превью | [PreviewController.cs](../../src/VideoDownloader/UI/Controllers/PreviewController.cs), [PreviewService.cs](../../src/VideoDownloader/Preview/PreviewService.cs) |
@@ -57,11 +57,13 @@ flowchart TB
 | Общий приём новинок после проверки | [SubscriptionController.QueueOffer.cs](../../src/VideoDownloader/UI/Controllers/SubscriptionController.QueueOffer.cs) |
 | Сведения о выбранном видео подписки | [SubscriptionPreviewController.cs](../../src/VideoDownloader/UI/Controllers/SubscriptionPreviewController.cs) |
 | Загрузка и публикация | [DownloadCoordinator.cs](../../src/VideoDownloader/Downloads/DownloadCoordinator.cs), [OwnedFiles.cs](../../src/VideoDownloader/Downloads/OwnedFiles.cs) |
-| Формат и фрагмент отдельного URL | [DownloadSelection.cs](../../src/VideoDownloader/Downloads/DownloadSelection.cs), [MediaSelectionDialog.cs](../../src/VideoDownloader/UI/Views/MediaSelectionDialog.cs), [FragmentTimeline.cs](../../src/VideoDownloader/UI/Views/FragmentTimeline.cs) |
+| Формат и фрагмент отдельного URL | [DownloadSelection.cs](../../src/VideoDownloader.Core/Downloads/DownloadSelection.cs), [MediaSelectionDialog.cs](../../src/VideoDownloader/UI/Views/MediaSelectionDialog.cs), [FragmentTimeline.cs](../../src/VideoDownloader/UI/Views/FragmentTimeline.cs) |
 | Деревья процессов Windows | [ManagedChildProcess.cs](../../src/VideoDownloader/Infrastructure/Windows/ManagedChildProcess.cs) |
 | Обновление Windows-пакета | [AppUpdateClient.cs](../../src/VideoDownloader/Updates/AppUpdateClient.cs), [AppUpdatePackage.cs](../../src/VideoDownloader/Updates/AppUpdatePackage.cs), [AppUpdateInstaller.cs](../../src/VideoDownloader/Updates/AppUpdateInstaller.cs), [AppUpdateBootstrap.cs](../../src/VideoDownloader/Updates/AppUpdateBootstrap.cs) |
 
 `NativeWindow` собирает параметры и показывает диалоги перед запуском. `QueueStartPlan` фиксирует выбранные записи и проверяет их после ожиданий. `QueueSessionController` готовит подтверждённую очередь, запускает координатор и дожидается его завершения при остановке.
+
+Модели очереди, проверка плана запуска, разбор вывода yt-dlp, расчёт прогресса и политика повторов находятся в библиотеке .NET 8. Главное окно подключает WPF-диспетчер для уведомлений об изменении строк. Координатор приложения владеет дочерними процессами, рабочими каталогами и публикацией. [Проект ядра](../../src/VideoDownloader.Core/VideoDownloader.Core.csproj) · [Проверки](testing.md#проверки-ядра-загрузки)
 
 На VPS `JobStore` владеет SQLite, слотами, процессами и публикацией. `MediaRunner` выбирает команды yt-dlp и ffprobe, читает прогресс и проверяет медиа. Он получает запуск дочернего процесса и публикацию прогресса от владельца задания. [JobStore](../../server/queue_worker.py) · [MediaRunner](../../server/media_runner.py) · [Контракт Windows ↔ VPS](../../tests/fixtures/vps-contract/README.md)
 
@@ -487,7 +489,7 @@ checkpoint. Пригодное изображение сайта всегда и
 выбор. Обычный Start не перезапускает Completed; для него нужен явный Retry.
 
 Необязательное `DownloadSelection.Sections` содержит неизменяемый
-[`DownloadSectionSet`](../../src/VideoDownloader/Downloads/DownloadSectionSet.cs)
+[`DownloadSectionSet`](../../src/VideoDownloader.Core/Downloads/DownloadSectionSet.cs)
 с 1–32 диапазонами в пользовательском порядке. Он копирует входной набор,
 проверяет миллисекундные границы и отсутствие пересечений, сравнивается по
 содержимому и сериализуется ограниченным JSON-конвертером. Прежнее `Section`
@@ -559,7 +561,7 @@ Concat-манифест содержит только проверенные л�
 
 [MediaSelectionDialog.Timeline.cs](../../src/VideoDownloader/UI/Views/MediaSelectionDialog.Timeline.cs) связывает существующие локальные поля начала/конца с двумя ручками [FragmentTimeline](../../src/VideoDownloader/UI/Views/FragmentTimeline.cs). Контрол только вычисляет диапазон, рисует шкалу и обрабатывает WPF Drag/Key-события; он не читает диск, не получает метаданные и не применяет выбор к строке. Изменение ручки переписывает оба поля, а обычный `TextChanged` обновляет прежние карточки кадров. Обратная синхронизация не порождает рекурсивные события диапазона. Так же можно редактировать текущий выбранный диапазон без зависимости шкалы от формата хранения `Selection`.
 
-[FragmentTimelineTiming](../../src/VideoDownloader/Downloads/FragmentTimelineTiming.cs) сохраняет миллисекундную точность и привязывает шаг к индексу кадра при известном FPS, чтобы дробные 29.97 FPS не накапливали ошибку округления. Источник FPS — точный выбранный видеоформат либо единственное общее значение всех пригодных видеоформатов; иначе UI явно использует 0.1 секунды. Шкала требует известной длительности, но валидные введённые поля можно пошагово уточнять и без неё. Read-only, коллекция и закрытие повторно проверяются в обработчиках, а не только свойством `IsEnabled`; `Apply` остаётся единственной границей изменения строки и checkpoint.
+[FragmentTimelineTiming](../../src/VideoDownloader.Core/Downloads/FragmentTimelineTiming.cs) сохраняет миллисекундную точность и привязывает шаг к индексу кадра при известном FPS, чтобы дробные 29.97 FPS не накапливали ошибку округления. Источник FPS — точный выбранный видеоформат либо единственное общее значение всех пригодных видеоформатов; иначе UI явно использует 0.1 секунды. Шкала требует известной длительности, но валидные введённые поля можно пошагово уточнять и без неё. Read-only, коллекция и закрытие повторно проверяются в обработчиках, а не только свойством `IsEnabled`; `Apply` остаётся единственной границей изменения строки и checkpoint.
 
 Общий `Boundary` восстанавливает номинальную точку сетки, если введённое значение совпадает с её округлением до миллисекунд (отклонение до половины миллисекунды). Так, ручные `0.042` и `0.083` при 24 FPS обозначают `1/24` и `2/24`; другие миллисекунды сохраняются. Восстановление не выходит за известную длительность. Необязательный `DownloadSelection.FrameRate` фиксирует общий FPS автоматического выбора; конкретный формат использует свой сохранённый `Format.Fps`. Поле проверяется на конечность/диапазон и сохраняется совместимо без изменения версии checkpoint; прежний автоматический выбор без него сохраняет миллисекундную семантику. `SectionBounds` общий для аргументов экспорта, сопоставления прогресса диапазонов и запроса короткого воспроизведения; FFmpeg получает до девяти дробных цифр. Это номинальная FPS-сетка, а не обещание точных PTS для VFR или автоматически выбранного иного потока.
 

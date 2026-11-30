@@ -49,6 +49,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Test the Windows download core on Linux
+        run: dotnet run --project tests/VideoDownloader.Core.Tests/VideoDownloader.Core.Tests.csproj -c Release
       - name: Verify the Windows client against the live VPS queue
         env:
           PYTHONDONTWRITEBYTECODE: '1'

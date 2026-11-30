@@ -504,7 +504,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
             if(!retained)DownloadResumeStore.Create(item,options,selection,qualities[0]);
             foreach(var q in qualities)
             {
-                for (int attempt=0;attempt<=3;attempt++)
+                for (int attempt=0;attempt<=YtDlpRetryPolicy.MaxRetries;attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     if(mayHaveAriaPartials)
@@ -762,13 +762,13 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                         Trace(item,JournalLevel.Warning,"quality_fallback",$"attempt={attempt+1} quality={DownloadProgressTrace.Quoted(q)} error={DownloadProgressTrace.Quoted(err)}");
                         _log($"Format unavailable at {q}, trying lower quality."); break;
                     }
-                    if (YtDlpOutputParser.IsTransient(err) && attempt<3)
+                    if (YtDlpRetryPolicy.RetryDelaySeconds(err,attempt) is int delay)
                     {
-                        int delay=Math.Min(60,5*(1<<attempt));
+                        int retries=YtDlpRetryPolicy.MaxRetries;
                         Trace(item,JournalLevel.Warning,"retry_scheduled",$"attempt={attempt+1} next_attempt={attempt+2} quality={DownloadProgressTrace.Quoted(q)} delay_s={delay} error={DownloadProgressTrace.Quoted(err)}");
                         item.State="Retrying";item.Speed="";item.ETA="";
-                        item.ProgressDetail=ErrorMessages.Text($"Попытка {attempt+2}/4 через {delay} с",$"Attempt {attempt+2}/4 in {delay}s");_changed(item);
-                        _log($"Transient error on {item.Url}, retry {attempt+1}/3 in {delay}s: {err}");
+                        item.ProgressDetail=ErrorMessages.Text($"Попытка {attempt+2}/{retries+1} через {delay} с",$"Attempt {attempt+2}/{retries+1} in {delay}s");_changed(item);
+                        _log($"Transient error on {item.Url}, retry {attempt+1}/{retries} in {delay}s: {err}");
                         await Task.Delay(TimeSpan.FromSeconds(delay),ct).ConfigureAwait(false);
                         continue;
                     }

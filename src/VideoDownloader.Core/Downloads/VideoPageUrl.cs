@@ -4,6 +4,9 @@ namespace VideoDownloader.Native;
 // substitute format.url, manifests or the private headers used to fetch media.
 internal static class VideoPageUrl
 {
+    internal static bool IsHttpUrl(string? value)=>Uri.TryCreate(value,UriKind.Absolute,out var uri) &&
+        (uri.Scheme==Uri.UriSchemeHttp || uri.Scheme==Uri.UriSchemeHttps) && !string.IsNullOrEmpty(uri.Host);
+
     internal static string FromExtractor(string? value,string? extractor)
     {
         // Generic/direct extractors can call a signed media path webpage_url.
