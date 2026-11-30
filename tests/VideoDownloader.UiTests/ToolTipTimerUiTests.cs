@@ -21,12 +21,11 @@ internal sealed partial class UiScenario
 
         var host=new Grid{Background=Brushes.Transparent};
         var window=new Window{Title="Tooltip timer regression",Width=380,Height=220,
-            WindowStartupLocation=WindowStartupLocation.CenterScreen,ShowInTaskbar=false,Content=host};
+            WindowStartupLocation=WindowStartupLocation.CenterScreen,ShowInTaskbar=false,Topmost=true,Content=host};
         // This is the same shared resource entry point used by MainWindow.xaml.
         window.Resources.MergedDictionaries.Add(new WindowThemeResources());
         try
         {
-            System.Windows.Forms.Cursor.Position=new System.Drawing.Point(0,0);
             window.Show();window.Activate();window.UpdateLayout();
             bool Ready()=>window.IsLoaded && window.IsActive && host.IsVisible;
             if(!Ready())
@@ -56,17 +55,6 @@ internal sealed partial class UiScenario
 
         void MoveToNeutralArea()=>Move(host.PointToScreen(new Point(24,host.ActualHeight/2)));
 
-        void EstablishNeutralHover(string mode)
-        {
-            // Input queued by popup teardown can clear WPF's mouse-over state.
-            // Send a fresh move after that input has drained, even when the OS
-            // cursor is already at the target.
-            window.Dispatcher.Invoke(MoveToNeutralArea,DispatcherPriority.ContextIdle);
-            window.Dispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
-            Require(host.IsMouseDirectlyOver,
-                $"WPF MouseDevice must acknowledge the neutral area before the {mode} case. Directly over: {Mouse.DirectlyOver?.GetType().Name??"nothing"}. Cursor: {System.Windows.Forms.Cursor.Position}.");
-        }
-
         void RunCase(string mode)
         {
             var tooltip=new ToolTip{Content="Длинную подсказку можно читать, пока указатель остаётся над кнопкой."};
@@ -81,8 +69,9 @@ internal sealed partial class UiScenario
             if(mode=="bound maximum")binding=BindingOperations.SetBinding(button,ToolTipService.ShowDurationProperty,
                 new Binding{Source=int.MaxValue});
             var shortTimer=new DispatcherTimer(DispatcherPriority.Send){Interval=TimeSpan.FromMilliseconds(1)};
+            var hoverInput=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(30)};
             var frame=new DispatcherFrame();
-            bool opened=false,opening=false,nativeMoveSeen=false,firedWhileOpen=false;
+            bool opened=false,opening=false,nativeMoveSeen=false,hoverAtOpening=false,firedWhileOpen=false;
             int timeout=0,durationAtOpening=0,ticks=0,earlyTicks=0,closes=0;double overdueMilliseconds=0;
             var sequence=new List<string>();
             void Record(string phase)
@@ -109,11 +98,12 @@ internal sealed partial class UiScenario
             };
             button.ToolTipOpening+=(_,_)=>
             {
-                opening=true;durationAtOpening=ToolTipService.GetShowDuration(button);Record("owner opening");
+                opening=true;hoverAtOpening=nativeMoveSeen && button.IsMouseOver;
+                hoverInput.Stop();durationAtOpening=ToolTipService.GetShowDuration(button);Record("owner opening");
             };
             button.ToolTipClosing+=(_,_)=>Record("owner closing");
             button.MouseEnter+=(_,_)=>Record("mouse enter");
-            button.MouseLeave+=(_,_)=>Record("mouse leave");
+            button.MouseLeave+=(_,_)=>{nativeMoveSeen=false;Record("mouse leave");};
             button.MouseMove+=(_,e)=>
             {
                 Point position=e.GetPosition(button);
@@ -123,10 +113,16 @@ internal sealed partial class UiScenario
             System.Threading.Timer? watchdog=null;
             try
             {
+                window.Dispatcher.Invoke(MoveToNeutralArea,DispatcherPriority.ContextIdle);
                 host.Children.Add(button);host.UpdateLayout();
-                EstablishNeutralHover(mode);
+                window.Dispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
                 Require(button.IsLoaded && button.IsVisible,"The tooltip owner must be loaded and laid out before native hover.");
                 Record("owner ready");
+                Point target=button.PointToScreen(new Point(button.ActualWidth/2,button.ActualHeight/2));
+                // The desktop can deliver a queued mouse-leave after a sent
+                // WM_MOUSEMOVE. Restore only lost input before opening. Once
+                // hover is acknowledged, WPF must open the actual tooltip itself.
+                hoverInput.Tick+=(_,_)=>{if(!opening && !button.IsMouseOver)Move(target);};
                 // A separate timeout closes only this fixture tooltip through a
                 // normal public Dispatcher operation. It cannot make a late
                 // short-timer tick count as success, nor extend the host deadline.
@@ -136,12 +132,12 @@ internal sealed partial class UiScenario
                     _=window.Dispatcher.BeginInvoke(DispatcherPriority.Send,new Action(()=>
                     {Record("watchdog closing");tooltip.IsOpen=false;frame.Continue=false;}));
                 },null,TimeSpan.FromSeconds(2),Timeout.InfiniteTimeSpan);
-                Move(button.PointToScreen(new Point(button.ActualWidth/2,button.ActualHeight/2)));
-                Require(nativeMoveSeen && button.IsMouseOver,"WPF MouseDevice must acknowledge the actual native hover.");
+                hoverInput.Start();
+                Move(target);
                 Dispatcher.PushFrame(frame);
                 watchdog.Dispose();watchdog=null;
-                Require(Volatile.Read(ref timeout)==0 && opening && opened && overdueMilliseconds>=30 && closes==0 && firedWhileOpen && tooltip.IsOpen,
-                    $"The overdue short timer must fire while the actual {mode} tooltip remains open; opening={opening}; opened={opened}; overdue={overdueMilliseconds:F1}ms; duration={durationAtOpening}; ticks={ticks}; earlyTicks={earlyTicks}; closes={closes}; firedWhileOpen={firedWhileOpen}; timeout={timeout}; sequence=[{string.Join(" | ",sequence)}].");
+                Require(Volatile.Read(ref timeout)==0 && hoverAtOpening && opened && overdueMilliseconds>=30 && closes==0 && firedWhileOpen && tooltip.IsOpen,
+                    $"The overdue short timer must fire while the actual {mode} tooltip remains open; opening={opening}; nativeHover={hoverAtOpening}; opened={opened}; overdue={overdueMilliseconds:F1}ms; duration={durationAtOpening}; ticks={ticks}; earlyTicks={earlyTicks}; closes={closes}; firedWhileOpen={firedWhileOpen}; timeout={timeout}; sequence=[{string.Join(" | ",sequence)}].");
                 int expected=mode=="explicit shorter"?45_000:WindowThemeResources.ToolTipShowDurationMilliseconds;
                 Require(durationAtOpening==expected && ToolTipService.GetShowDuration(button)==expected,
                     "Only the unsafe maximum default may be bounded; shorter explicit reading time must remain unchanged.");
@@ -162,7 +158,7 @@ internal sealed partial class UiScenario
             }
             finally
             {
-                watchdog?.Dispose();shortTimer.Stop();tooltip.IsOpen=false;host.Children.Remove(button);
+                watchdog?.Dispose();hoverInput.Stop();shortTimer.Stop();tooltip.IsOpen=false;host.Children.Remove(button);
             }
         }
     }
