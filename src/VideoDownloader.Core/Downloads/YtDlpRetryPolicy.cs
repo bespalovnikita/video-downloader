@@ -2,8 +2,6 @@ namespace VideoDownloader.Native;
 
 internal static class YtDlpRetryPolicy
 {
-    internal const int MaxRetries=3;
-
-    internal static int? RetryDelaySeconds(string diagnostic,int attempt)=>
-        attempt is >=0 and <MaxRetries && YtDlpOutputParser.IsTransient(diagnostic)?5<<attempt:null;
+    internal static int? RetryDelaySeconds(int attempt,bool canResumeLateTransfer)=>
+        attempt>=0 && attempt<DownloadRetryPolicy.RetryCount(canResumeLateTransfer)?Math.Min(60,5<<attempt):null;
 }

@@ -28,6 +28,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
     private readonly Action<DownloadItem> _changed;
     private readonly Action<string> _log;
     private readonly Action<JournalRecord>? _trace;
+    private readonly TimeProvider _retryClock;
     private readonly ConcurrentDictionary<string,string> _traceJobIds=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,(int Attempt,int Invocation,string? Quality)> _diagnosticAttempts=new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,int> _invocations=new(StringComparer.Ordinal);
@@ -57,10 +58,12 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
     }
 
     internal DownloadCoordinator(string ytDlp,AppPersistence data,DownloadOptions options,
-        Action<DownloadItem> changed,Action<string> log,Action<JournalRecord>? trace,IRemoteDownloadClient? remoteClient)
+        Action<DownloadItem> changed,Action<string> log,Action<JournalRecord>? trace,IRemoteDownloadClient? remoteClient,
+        TimeProvider? retryClock=null)
     {
         AudioTrackSelection.Validate(options);
         _ytDlp=ytDlp;_data=data;_options=options.Snapshot();_changed=changed;_log=log;_trace=trace;
+        _retryClock=retryClock??TimeProvider.System;
         _nextOutOfOrderSlot=_options.Parallel;
         _options.PinOutputDirectory();
         OwnedFiles.NoReparseAncestors(Path.Combine(_options.OutputDirectory,"__check__"));
@@ -477,6 +480,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
         int launch=0;
         string? invocationQuality=null;
         double bestTransferProgress=validated?.State.RetainedAfterFailure==true?item.Progress:0;
+        double bestKnownTransferPercent=bestTransferProgress;
         bool terminalTransferFailure=false;
         int selectedFragments=selection?.EffectiveSections.Count??0;
         int FragmentIndex(double? start,double? end)
@@ -504,7 +508,8 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
             if(!retained)DownloadResumeStore.Create(item,options,selection,qualities[0]);
             foreach(var q in qualities)
             {
-                for (int attempt=0;attempt<=YtDlpRetryPolicy.MaxRetries;attempt++)
+                bool continuingLateTransfer=false;
+                for (int attempt=0;;attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     if(mayHaveAriaPartials)
@@ -519,15 +524,19 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                         if(item.ResumeState is {} resume)
                             item.ResumeState=resume with{ComponentBytes=new Dictionary<string,long>()};
                     }
-                    if(launch>0 && invocationQuality!=q)bestTransferProgress=0;
+                    if(launch>0 && invocationQuality!=q)bestTransferProgress=bestKnownTransferPercent=0;
                     invocationQuality=q;
                     DownloadResumeStore.UpdateQuality(item,q);
                     launch++;
                     double previousShown=item.Progress;
                     if(launch>1)
                     {
-                        item.ResetCurrentVideo();
-                        item.Progress=0;item.Speed="";item.ETA="";item.State="Starting";
+                        if(!continuingLateTransfer)
+                        {
+                            item.ResetCurrentVideo();
+                            item.Progress=0;
+                        }
+                        item.Speed="";item.ETA="";item.State="Starting";
                         item.ProgressDetail="";_changed(item);
                     }
                     // A failed earlier invocation must never lend its final
@@ -606,11 +615,13 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                                     // an earlier range after its media marker. Count its
                                     // bytes, but never turn it into the next range's UI.
                                     if(selectedFragments>1 && fragment<reportedMedia.Count)break;
-                                    var display=(selectedFragments>1?FragmentPlan(fragment):progressPlan).Observe(progress,
+                                    var activePlan=selectedFragments>1?FragmentPlan(fragment):progressPlan;
+                                    var display=activePlan.Observe(progress,
                                         selectedFragments>1?fragmentPercent.GetValueOrDefault(fragment):item.Progress);
                                     if(selectedFragments>1)fragmentPercent[fragment]=display.Percent;
                                     item.Progress=selectedFragments>1?Math.Min(99,(fragment+display.Percent/100)*100/selectedFragments):display.Percent;
                                     if(double.IsFinite(item.Progress))bestTransferProgress=Math.Max(bestTransferProgress,item.Progress);
+                                    if(selectedFragments<=1)bestKnownTransferPercent=Math.Max(bestKnownTransferPercent,activePlan.TransferPercent);
                                     item.ProgressDetail=(selectedFragments>1?$"Фрагмент {fragment+1}/{selectedFragments} · ":"")+display.Detail;
                                     item.Speed=progress.Speed;
                                     item.Downloaded=DownloadFormat.Bytes(bytes)+(progress.TotalBytes>0 ? " / "+DownloadFormat.Bytes(progress.TotalBytes) : "");
@@ -757,20 +768,26 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                         attempt--;
                         continue;
                     }
-                    if (YtDlpOutputParser.FormatUnavailable(err) && q != qualities[^1])
+                    if (!continuingLateTransfer && YtDlpOutputParser.FormatUnavailable(err) && q != qualities[^1])
                     {
                         Trace(item,JournalLevel.Warning,"quality_fallback",$"attempt={attempt+1} quality={DownloadProgressTrace.Quoted(q)} error={DownloadProgressTrace.Quoted(err)}");
                         _log($"Format unavailable at {q}, trying lower quality."); break;
                     }
-                    if (YtDlpRetryPolicy.RetryDelaySeconds(err,attempt) is int delay)
+                    if (YtDlpOutputParser.IsTransient(err))
                     {
-                        int retries=YtDlpRetryPolicy.MaxRetries;
-                        Trace(item,JournalLevel.Warning,"retry_scheduled",$"attempt={attempt+1} next_attempt={attempt+2} quality={DownloadProgressTrace.Quoted(q)} delay_s={delay} error={DownloadProgressTrace.Quoted(err)}");
-                        item.State="Retrying";item.Speed="";item.ETA="";
-                        item.ProgressDetail=ErrorMessages.Text($"Попытка {attempt+2}/{retries+1} через {delay} с",$"Attempt {attempt+2}/{retries+1} in {delay}s");_changed(item);
-                        _log($"Transient error on {item.Url}, retry {attempt+1}/{retries} in {delay}s: {err}");
-                        await Task.Delay(TimeSpan.FromSeconds(delay),ct).ConfigureAwait(false);
-                        continue;
+                        continuingLateTransfer=bestKnownTransferPercent>DownloadRetryPolicy.LateProgressThreshold &&
+                            reportedMedia.IsEmpty && selection?.IsPartial!=true && !options.PreferAria2c &&
+                            DownloadResumeStore.HasPartialMedia(item);
+                        if(YtDlpRetryPolicy.RetryDelaySeconds(attempt,continuingLateTransfer) is int delay)
+                        {
+                            int retries=DownloadRetryPolicy.RetryCount(continuingLateTransfer);
+                            Trace(item,JournalLevel.Warning,"retry_scheduled",$"attempt={attempt+1} next_attempt={attempt+2} quality={DownloadProgressTrace.Quoted(q)} delay_s={delay} error={DownloadProgressTrace.Quoted(err)}");
+                            item.State="Retrying";item.Speed="";item.ETA="";
+                            item.ProgressDetail=ErrorMessages.Text($"Попытка {attempt+2}/{retries+1} через {delay} с",$"Attempt {attempt+2}/{retries+1} in {delay}s");_changed(item);
+                            _log($"Transient error on {item.Url}, retry {attempt+1}/{retries} in {delay}s: {err}");
+                            await Task.Delay(TimeSpan.FromSeconds(delay),_retryClock,ct).ConfigureAwait(false);
+                            continue;
+                        }
                     }
                     terminalTransferFailure=true;
                     return new DownloadResult(false,false,"",[] ,err,transferred);

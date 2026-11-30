@@ -8,10 +8,11 @@ internal sealed class DownloadProgressPlan
     private YtDlpOutputEvent.Plan? _plan;
     private readonly Dictionary<string,double> _fractions=new(StringComparer.Ordinal);
     private readonly List<string> _observed=[];
+    internal double TransferPercent{get;private set;}
 
     internal void Reset()
     {
-        _plan=null;_fractions.Clear();_observed.Clear();
+        _plan=null;_fractions.Clear();_observed.Clear();TransferPercent=0;
     }
 
     internal void Begin(YtDlpOutputEvent.Plan plan)
@@ -19,6 +20,7 @@ internal sealed class DownloadProgressPlan
         _plan=plan;
         _fractions.Clear();
         _observed.Clear();
+        TransferPercent=0;
     }
 
     internal (double Percent,string Detail) Observe(YtDlpOutputEvent.Progress progress,double previous)
@@ -33,10 +35,11 @@ internal sealed class DownloadProgressPlan
             // Without a plan, preserve the previous component semantics while
             // reserving 100% for verified publication. Native yt-dlp supplies
             // the plan before its first transfer sample.
-            percent=_plan==null ? Math.Min(99,Math.Clamp(progress.Percent,0,100)) :
-                _fractions.Values.Sum()/Math.Max(1,parts)*0.99;
+            TransferPercent=_plan==null ? Math.Clamp(progress.Percent,0,100) :
+                _fractions.Values.Sum()/Math.Max(1,parts);
             if(_plan is {MediaIndex:>0,MediaCount:>1})
-                percent=99d*(_plan.MediaIndex-1+percent/99)/_plan.MediaCount;
+                TransferPercent=(100d*(_plan.MediaIndex-1)+TransferPercent)/_plan.MediaCount;
+            percent=_plan==null?Math.Min(99,TransferPercent):TransferPercent*0.99;
         }
         string kind=CodecPresent(progress.VideoCodec)
             ? CodecPresent(progress.AudioCodec) ? ErrorMessages.Text("Видео и аудио","Video and audio") : ErrorMessages.Text("Видео","Video")

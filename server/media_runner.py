@@ -15,6 +15,21 @@ PROGRESS_MARKER = "__VD_PROGRESS__:"
 TRANSFER_MARKER = "[__VD_TRANSFER__]"
 FILE_MARKER = "__VD_FILE__:"
 REMOTE_PLAN_MARKER = "__VD_REMOTE_PLAN__:"
+PROCESSING_MARKER = "__VD_PROCESSING__"
+LATE_PROGRESS_THRESHOLD = 90
+LATE_RETRY_DELAYS = (5, 10, 20)
+FORMAT_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+PERMANENT_ERROR = re.compile(
+    r"\bhttp(?:\s+error)?\s+(?:400|401|403|404|405|410|451)\b|private video|sign in|login required|"
+    r"video unavailable|video has been removed|unsupported url|requested format is not available|no space left on device",
+    re.IGNORECASE,
+)
+TRANSIENT_ERROR = re.compile(
+    r"\bhttp(?:\s+error)?\s+(?:408|429|5\d\d)\b|timed? ?out|temporary failure|temporarily unavailable|"
+    r"connection (?:reset|aborted|refused)|network is unreachable|remote end closed|incomplete read|"
+    r"content too short|unexpected eof|too many requests",
+    re.IGNORECASE,
+)
 COLLECTION_ERROR = "Сервер принимает только ссылки на отдельные видео."
 REMOTE_STEM_UTF16_BYTES = 320
 MEDIA_FORMATS = (
@@ -29,6 +44,13 @@ MEDIA_EXTENSIONS = frozenset(
 
 class DownloadError(Exception):
     pass
+
+
+class RetryableTransferError(DownloadError):
+    def __init__(self, message: str, progress: float, formats: tuple[str, ...]):
+        super().__init__(message)
+        self.progress = progress
+        self.formats = formats
 
 
 @dataclass(frozen=True)
@@ -93,55 +115,97 @@ class MediaRunner:
         self._ffprobe = ffprobe
 
     def download_verified(self, url: str, stage: Path, options: RemoteOptions | None,
-                          child: StartChild, report_progress: Callable[[int], None]) -> tuple[Path, str, str]:
-        path, title, filename = self._download(url, stage, options, child, report_progress)
+                          child: StartChild, report_progress: Callable[[int], None],
+                          wait_for_retry: Callable[[int], None]) -> tuple[Path, str, str]:
+        path, title, filename = self._download(url, stage, options, child, report_progress, wait_for_retry)
         self._verify_media(path, child)
         return path, title, filename
 
-    def _download(self, url: str, stage: Path, options: RemoteOptions | None,
-                  child: StartChild, report_progress: Callable[[int], None]) -> tuple[Path, str, str]:
+    def _download(self, url: str, stage: Path, options: RemoteOptions | None, child: StartChild,
+                  report_progress: Callable[[int], None], wait_for_retry: Callable[[int], None]) -> tuple[Path, str, str]:
+        progress = 0.0
+        formats = ()
+        for delay in (*LATE_RETRY_DELAYS, None):
+            try:
+                return self._download_once(url, stage, options, child, report_progress, progress, formats)
+            except RetryableTransferError as failure:
+                if delay is None:
+                    raise
+                progress, formats = failure.progress, failure.formats
+                wait_for_retry(delay)
+
+    def _download_once(self, url: str, stage: Path, options: RemoteOptions | None,
+                       child: StartChild, report_progress: Callable[[int], None],
+                       retained_progress: float, retained_formats: tuple[str, ...]) -> tuple[Path, str, str]:
         command = [
             self._yt_dlp, "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
             "--impersonate", "chrome",
             "--no-playlist", "--playlist-items", "1", "--no-overwrites", "--no-simulate",
-            "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "3",
+            "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "3", "--continue",
             "--encoding", "utf-8", "--no-colors", "--newline", "--progress", "--progress-delta", "0.5",
-            "--progress-template", f"download:{PROGRESS_MARKER}%(progress._percent_str)s",
+            "--progress-template", f"download:{PROGRESS_MARKER}%(progress._percent_str)s|%(info.format_id)s",
+            "--progress-template", f"postprocess:{PROCESSING_MARKER}",
             "--print", f"before_dl:{TRANSFER_MARKER}",
+            "--print", (f"before_dl:{REMOTE_PLAN_MARKER}"
+                        "%(.{playlist_id,playlist,playlist_autonumber,n_entries,format_id,requested_formats.:.format_id})j"),
             "--print", f"after_move:{FILE_MARKER}%(.{{filepath,title,id}})j",
             "--output", str(stage / "media.%(ext)s"),
         ]
         if options is not None:
-            command.extend(("--print", f"before_dl:{REMOTE_PLAN_MARKER}%(.{{playlist_id,playlist,playlist_autonumber,n_entries}})j"))
             command.extend(options.arguments())
+        if retained_formats:
+            command.extend(("-f", "+".join(f"best*[format_id={part}]" for part in retained_formats)))
         command.extend(("--", url))
         outputs = []
-        progress = None
+        formats = retained_formats
+        fractions = {}
+        best_progress = retained_progress
+        progress = int(retained_progress) if retained_progress else None
         transfer_started = False
+        processing_started = False
         checked_single_result = False
         last_error = ""
+        permanent_error = False
+        transient_error = False
         with child(command) as process:
             for line in iter(lambda: process.stdout.readline(64 * 1024), ""):
                 if line.startswith(PROGRESS_MARKER):
-                    percent = re.fullmatch(r"\s*(\d{1,3})(?:\.\d+)?%\s*", line[len(PROGRESS_MARKER):])
+                    raw_percent, _, component = line[len(PROGRESS_MARKER):].strip().partition("|")
+                    percent = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)%\s*", raw_percent)
                     if percent:
-                        current = min(99, int(percent[1]))
+                        sample = min(100.0, float(percent[1]))
+                        if component in formats:
+                            fractions[component] = sample
+                            sample = sum(fractions.values()) / len(formats)
+                            best_progress = max(best_progress, sample)
+                        elif formats:
+                            continue
+                        current = min(99, int(max(sample, retained_progress)))
                         if current != progress:
                             report_progress(current)
                             progress = current
                 elif line.rstrip("\r\n") == TRANSFER_MARKER:
                     transfer_started = True
-                elif options is not None and line.startswith(REMOTE_PLAN_MARKER):
+                elif line.startswith(PROCESSING_MARKER):
+                    processing_started = True
+                elif line.startswith(REMOTE_PLAN_MARKER):
                     try:
                         plan = json.loads(line[len(REMOTE_PLAN_MARKER):])
                     except ValueError:
                         plan = None
                     if not isinstance(plan, dict):
-                        raise DownloadError("Не удалось подтвердить, что ссылка ведёт на отдельное видео.")
-                    if any(plan.get(key) not in (None, "", "NA")
-                           for key in ("playlist_id", "playlist", "playlist_autonumber", "n_entries")):
-                        raise DownloadError(COLLECTION_ERROR)
-                    checked_single_result = True
+                        if options is not None:
+                            raise DownloadError("Не удалось подтвердить, что ссылка ведёт на отдельное видео.")
+                        continue
+                    if options is not None:
+                        if any(plan.get(key) not in (None, "", "NA")
+                               for key in ("playlist_id", "playlist", "playlist_autonumber", "n_entries")):
+                            raise DownloadError(COLLECTION_ERROR)
+                        checked_single_result = True
+                    parts = plan.get("requested_formats.:.format_id") or [plan.get("format_id")]
+                    if (not retained_formats and isinstance(parts, list) and 1 <= len(parts) <= 32 and
+                            all(isinstance(part, str) and FORMAT_ID.fullmatch(part) for part in parts)):
+                        formats = tuple(dict.fromkeys(parts))
                 elif line.startswith(FILE_MARKER):
                     if outputs:
                         raise DownloadError("Движок вернул больше одного файла для этой ссылки.")
@@ -149,10 +213,19 @@ class MediaRunner:
                         outputs.append(json.loads(line[len(FILE_MARKER):]))
                     except ValueError:
                         raise DownloadError("Движок вернул неверное имя файла.") from None
-                elif line.startswith(("ERROR:", "yt_dlp.utils.YoutubeDLError:")):
+                elif line.startswith(("ERROR:", "yt_dlp.utils.YoutubeDLError:", "[download] Got error:")):
                     last_error = line
+                    permanent_error |= bool(PERMANENT_ERROR.search(line))
+                    transient_error |= bool(TRANSIENT_ERROR.search(line))
+                    processing_started |= bool(re.match(r"ERROR:\s*(?:Postprocessing:|ffmpeg\b|ffprobe\b)", line, re.IGNORECASE))
             if process.wait() != 0:
-                raise DownloadError(engine_error(last_error, transfer_started))
+                message = engine_error(last_error, transfer_started)
+                if (not outputs and not processing_started and not permanent_error and transient_error and
+                        best_progress > LATE_PROGRESS_THRESHOLD and formats and
+                        any(stat.S_ISREG(part.st_mode) and part.st_size > 0
+                            for part in (candidate.lstat() for candidate in stage.glob("media.*.part")))):
+                    raise RetryableTransferError(message, best_progress, formats)
+                raise DownloadError(message)
 
         if options is not None and not checked_single_result:
             raise DownloadError("Не удалось подтвердить, что ссылка ведёт на отдельное видео.")

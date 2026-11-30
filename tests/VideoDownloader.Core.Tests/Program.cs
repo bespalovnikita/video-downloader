@@ -4,10 +4,12 @@ using VideoDownloader.Native;
 QueueStartPlanTests.Run();
 DownloadProgressPlanTests.Run();
 
-Require(Enumerable.Range(0,4).Select(attempt=>YtDlpRetryPolicy.RetryDelaySeconds("HTTP Error 503",attempt))
+Require(Enumerable.Range(0,4).Select(attempt=>YtDlpRetryPolicy.RetryDelaySeconds(attempt,false))
     .SequenceEqual(new int?[]{5,10,20,null}),"Transient failures must use the same three delays and then exhaust the budget.");
-Require(YtDlpRetryPolicy.RetryDelaySeconds("HTTP Error 403: connection reset",0) is null &&
-    YtDlpRetryPolicy.RetryDelaySeconds("Requested format is not available",0) is null,
+Require(Enumerable.Range(0,7).Select(attempt=>YtDlpRetryPolicy.RetryDelaySeconds(attempt,true))
+    .SequenceEqual(new int?[]{5,10,20,40,60,60,null}),"A resumable late transfer may use exactly three additional delays.");
+Require(!YtDlpOutputParser.IsTransient("HTTP Error 403: connection reset") &&
+    !YtDlpOutputParser.IsTransient("Requested format is not available"),
     "Permanent failures must win over transient phrases.");
 Console.WriteLine("PASS: bounded retry delays and precedence for permanent failures");
 

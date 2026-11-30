@@ -63,6 +63,7 @@ internal static class YtDlpOutputParser
         }
         bool diagnostic=line.StartsWith("ERROR:",StringComparison.OrdinalIgnoreCase)
             || line.StartsWith("WARNING:",StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("[download] Got error:",StringComparison.OrdinalIgnoreCase)
             || line.Contains("connection",StringComparison.OrdinalIgnoreCase);
         bool merging=line.Contains("[Merger]",StringComparison.Ordinal);
         bool processing=IsPostprocessing(line);
@@ -129,9 +130,9 @@ internal static class YtDlpOutputParser
         const RegexOptions flags=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
         // Permanent/auth errors win even if the diagnostic includes a network
         // phrase or an unrelated video ID containing e.g. "503".
-        if (Regex.IsMatch(diagnostic,@"http(?:\s+error)?\s+(400|401|403|404|405|410|451)\b|private video|sign in|login required|video unavailable|video has been removed|requested format is not available",flags))
+        if (Regex.IsMatch(diagnostic,@"http(?:\s+error)?\s+(400|401|403|404|405|410|451)\b|private video|sign in|login required|video unavailable|video has been removed|unsupported url|requested format is not available|no space left on device",flags))
             return false;
-        return Regex.IsMatch(diagnostic,@"timeout|timed out|temporary failure|connection reset|connection aborted|connection refused|remote host|network is unreachable|dns|http(?:\s+error)?\s+(429|5\d\d)\b|too many requests|server error|temporarily unavailable|tls|ssl",flags);
+        return Regex.IsMatch(diagnostic,@"timeout|timed out|temporary failure|connection reset|connection aborted|connection refused|remote host|network is unreachable|dns|http(?:\s+error)?\s+(408|429|5\d\d)\b|too many requests|server error|temporarily unavailable|tls|ssl|content too short|incomplete read|remote end closed|unexpected eof",flags);
     }
 
     internal static bool FormatUnavailable(string diagnostic) =>

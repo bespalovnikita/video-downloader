@@ -612,6 +612,7 @@ class JobStore:
             path, title, filename = self._media.download_verified(
                 url, stage, options, lambda command: self._child(job_id, command),
                 lambda progress: self._report_progress(job_id, progress),
+                lambda delay: self._wait_for_retry(job_id, delay),
             )
             self._publish(job_id, path, title, filename)
         except DownloadError as failure:
@@ -637,6 +638,16 @@ class JobStore:
                     WHERE id = ? AND status = 'downloading'
                 """, (status, error, job_id))
 
+    def _wait_for_retry(self, job_id: int | str, delay: int) -> None:
+        with self._lock:
+            self._ensure_running(job_id)
+            LOGGER.info("Retrying partially downloaded job %s in %s seconds", job_id, delay)
+            self._lock.wait_for(
+                lambda: self._stopping or job_id in self._disk_failures or not self._is_downloading(job_id),
+                timeout=delay,
+            )
+            self._ensure_running(job_id)
+
     def _report_progress(self, job_id: int | str, progress: int) -> None:
         with self._lock, self._db:
             self._db.execute(f"""
@@ -656,8 +667,12 @@ class JobStore:
             raise DownloadError("Загрузка прервана при остановке сервера.")
         if job_id in self._disk_failures:
             raise DownloadError(DISK_ERROR)
-        if self._read_job(job_id)["status"] != "downloading":
+        if not self._is_downloading(job_id):
             raise DownloadError("Скачивание отменено.")
+
+    def _is_downloading(self, job_id: int | str) -> bool:
+        row = self._read_job(job_id)
+        return row is not None and row["status"] == "downloading"
 
     def _publish(self, job_id: int | str, source: Path, title: str, filename: str) -> None:
         with source.open("rb") as media:

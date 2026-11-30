@@ -1,5 +1,6 @@
 import base64
 import http.client
+import io
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -528,6 +530,97 @@ class ServerIntegrationTests(unittest.TestCase):
                     self.assertEqual(store.get_remote(oversized)["error"], REMOTE_RESULT_TOO_LARGE)
             finally:
                 store.close()
+
+    @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
+    def test_late_transfer_retries_keep_the_same_partial_and_respect_failure_boundaries(self):
+        with mock.patch.object(sys, "path", [str(SERVICE.parent), *sys.path]):
+            from queue_worker import JobStore, RemoteOptions, MIB
+
+        self.make_video_source()
+        media = (self.directory / "fixture.mp4").read_bytes()
+        store = JobStore(self.directory / "data", yt_dlp="fixture-engine", max_concurrent=1, disk_reserve=64 * MIB)
+        child = store._child
+        launches = {}
+        first_cancelled_transfer = threading.Event()
+
+        @contextmanager
+        def fixture(job_id, command):
+            if command[0] != "fixture-engine":
+                with child(job_id, command) as process:
+                    yield process
+                return
+            case = command[-1].rsplit("/", 1)[-1]
+            stage = Path(command[command.index("--output") + 1]).parent
+            partial = stage / "media.mp4.part"
+            attempts = launches.setdefault(job_id, [])
+            attempt = len(attempts) + 1
+            attempts.append((partial.read_bytes() if partial.exists() else b"", command))
+            lines = ['__VD_REMOTE_PLAN__:{"format_id":"mp4"}', '[__VD_TRANSFER__]']
+            if case == "component":
+                lines[0] = '__VD_REMOTE_PLAN__:{"requested_formats.:.format_id":["v","a"]}'
+                lines.append('__VD_PROGRESS__:100%|v')
+            elif attempt == 1:
+                percent = "90.0" if case == "boundary" else "91.2"
+                lines.append(f'__VD_PROGRESS__:{percent}%|mp4')
+            if attempt == 1 and case != "missing":
+                partial.write_bytes(media[:-16])
+            succeeded = case == "recover" and attempt == 4
+            if succeeded:
+                with partial.open("ab") as file:
+                    file.write(media[-16:])
+                output = stage / "media.mp4"
+                partial.rename(output)
+                lines.append('__VD_FILE__:' + json.dumps({"filepath": str(output), "title": "Resumed", "id": "fixture"}))
+            else:
+                if case == "processing":
+                    lines.append('__VD_PROCESSING__')
+                if case == "denied":
+                    lines.append("ERROR: HTTP Error 403: Forbidden; connection reset")
+                else:
+                    lines.extend(("ERROR:", "[download] Got error: HTTP Error 503: Service Unavailable. Giving up after 3 retries"))
+            if case == "cancelled":
+                first_cancelled_transfer.set()
+            yield SimpleNamespace(stdout=io.StringIO("\n".join(lines) + "\n"), wait=lambda: 0 if succeeded else 1)
+
+        options = RemoteOptions("Best", "Auto", "Auto", False, False)
+        try:
+            with mock.patch.object(store, "_child", fixture), mock.patch("media_runner.LATE_RETRY_DELAYS", (0.01, 0.02, 0.04)):
+                for index, (case, expected_state, expected_attempts) in enumerate((
+                    ("recover", "completed", 4), ("exhausted", "failed", 4), ("boundary", "failed", 1),
+                    ("missing", "failed", 1), ("component", "failed", 1), ("denied", "failed", 1), ("processing", "failed", 1),
+                ), 1):
+                    with self.subTest(case=case):
+                        job = f"{index:032x}"
+                        store.put_remote(job, f"https://example.test/{case}", options)
+                        deadline = time.monotonic() + 5
+                        while store.get_remote(job)["state"] in ("queued", "downloading"):
+                            self.assertLess(time.monotonic(), deadline, store.get_remote(job))
+                            time.sleep(0.02)
+                        self.assertEqual(store.get_remote(job)["state"], expected_state)
+                        self.assertEqual(len(launches[job]), expected_attempts)
+                        for data, command in launches[job][1:]:
+                            self.assertEqual(data, media[:-16])
+                            self.assertIn("--continue", command)
+                            self.assertEqual(command[-3], "best*[format_id=mp4]")
+                        if expected_state == "completed":
+                            handle, _, _ = store.open_file(job)
+                            with handle:
+                                self.assertEqual(handle.read(), media)
+                            self.assertTrue(store.receive_remote(job))
+                with mock.patch("media_runner.LATE_RETRY_DELAYS", (30, 30, 30)):
+                    job = "c" * 32
+                    store.put_remote(job, "https://example.test/cancelled", options)
+                    self.assertTrue(first_cancelled_transfer.wait(5))
+                    store.cancel_remote(job)
+                    deadline = time.monotonic() + 3
+                    stage = self.directory / "data" / "staging" / job
+                    while stage.exists():
+                        self.assertLess(time.monotonic(), deadline, "Cancellation must interrupt the retry delay.")
+                        time.sleep(0.02)
+                    self.assertEqual(store.get_remote(job)["state"], "cancelled")
+                    self.assertEqual(len(launches[job]), 1)
+        finally:
+            store.close()
 
     @unittest.skipUnless(HAS_MEDIA_TOOLS, "requires yt-dlp, ffmpeg and ffprobe on PATH")
     def test_storage_guard_covers_shared_slots_without_removing_ready_files(self):

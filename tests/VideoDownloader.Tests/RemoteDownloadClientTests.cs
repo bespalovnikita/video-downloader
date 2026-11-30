@@ -28,6 +28,7 @@ internal static class RemoteDownloadClientTests
             await SubmitSelectedBeforeReceivingAsync(new AppPersistence(Path.Combine(root,"submit-selected")),deadline.Token);
             await CheckAvailabilityAsync(new AppPersistence(Path.Combine(root, "old-server")), deadline.Token);
             await TransferAndReplayReceiptAsync(new AppPersistence(Path.Combine(root, "transfer")), deadline.Token);
+            await RetryLateServerTransferAsync(root,deadline.Token);
             await RefuseChangedTransferAsync(new AppPersistence(Path.Combine(root, "invalid-range")), deadline.Token);
             await AcceptFullRetryForSameEntityAsync(new AppPersistence(Path.Combine(root, "ignored-range")), deadline.Token);
             await ReuseLostSubmissionAsync(new AppPersistence(Path.Combine(root, "restart")), deadline.Token);
@@ -262,6 +263,41 @@ internal static class RemoteDownloadClientTests
         Require(transfers == 2 && client.OwnsAssignment(row) && !File.Exists(Path.Combine(stage, "fixture.mp4")) &&
             !ReadAssignment(persistence).GetProperty("ReceivedLocally").GetBoolean(),
             "A changed result must stay unpublished and unacknowledged.");
+    }
+
+    private static async Task RetryLateServerTransferAsync(string root,CancellationToken token)
+    {
+        foreach(var (split,shouldRecover) in new[]{(120,true),(115,false)})
+        {
+            var persistence=new AppPersistence(Path.Combine(root,$"late-{split}"));
+            int transfers=0;
+            using var client=Client(persistence,(request,_)=>
+            {
+                string path=PathOf(request);
+                if(path==Capabilities)return Task.FromResult(Json(new {version=1,maxConcurrent=1}));
+                if(request.Method==HttpMethod.Put)return Task.FromResult(Completed());
+                Require(path.EndsWith("/file",StringComparison.Ordinal),"The retry must reuse the same VPS file.");
+                if(++transfers==1)return Task.FromResult(FileResponse(Media[..split],HttpStatusCode.OK,Media.Length));
+                Require(request.Headers.Range?.ToString()==$"bytes={split}-{Media.Length-1}" &&
+                    request.Headers.IfRange?.EntityTag?.Tag==Tag,"Every additional attempt must preserve the validated offset.");
+                if(transfers<7)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                return Task.FromResult(FileResponse(Media[split..],HttpStatusCode.PartialContent,Media.Length-split,split));
+            },new RetryTestClock());
+            await client.PrepareAsync(token);
+            var row=new DownloadItem{Url=Source};
+            var download=client.DownloadAsync(row,new DownloadOptions(),MakeStage(persistence),Resume,_=>{},token);
+            if(shouldRecover)
+            {
+                var result=await download;
+                Require(transfers==7 && File.ReadAllBytes(result.MediaPath).SequenceEqual(Media),
+                    "A late VPS pickup must use the additional attempts and publish the exact resumed file.");
+            }
+            else
+            {
+                await RefusesAsync<HttpRequestException>(()=>download,"A transfer below 90% must exhaust the standard retry budget.");
+                Require(transfers==4,"The early transfer must use only three retries.");
+            }
+        }
     }
 
     private static async Task AcceptFullRetryForSameEntityAsync(AppPersistence persistence, CancellationToken token)
