@@ -5,6 +5,7 @@ internal static class QueueSessionControllerTests
 {
     internal static async Task RunAsync()
     {
+        QueueStartPlanTests.Run();
         string root=Path.Combine(Path.GetTempPath(),"vd-queue-session-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var data=new AppPersistence(Path.Combine(root,"profile"));

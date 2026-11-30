@@ -184,7 +184,7 @@ public sealed partial class NativeWindow
         F<Button>("ClearQueueButton").Click+=async(_,_)=>await ClearQueueEntriesAsync(completedOnly:true);
         F<Button>("MoveUpButton").Click+=(_,_)=>{if(Q.SelectedItem is DownloadItem item)MoveItem(item,SessionState.Queue.IndexOf(item)-1);};
         F<Button>("MoveDownButton").Click+=(_,_)=>{if(Q.SelectedItem is DownloadItem item)MoveItem(item,SessionState.Queue.IndexOf(item)+1);};
-        F<Button>("RetryFailedButton").Click+=async(_,_)=>await StartAsync(SessionState.Queue.Where(x=>x.Status=="Failed").ToArray());
+        F<Button>("RetryFailedButton").Click+=async(_,_)=>await StartAsync(SessionState.FailedRows());
         F<Button>("OpenOutputDirectoryButton").Click+=(_,_)=>OpenConfiguredOutputFolder();
         F<Button>("StartButton").Click+=async(_,_)=>await StartAsync();
         F<Button>("StopButton").Click+=(_,_)=>{SessionState.Stop();UpdateState();};
@@ -406,8 +406,7 @@ public sealed partial class NativeWindow
         DisposeSubscriptions();
         try
         {
-            SessionState.Coordinator?.Stop(preserveRemoteAssignments:true);
-            if (SessionState.RunningTask!=null) await SessionState.RunningTask;
+            await SessionState.JoinAfterExitRequestAsync();
             if (_queueItemActionTask!=null) await _queueItemActionTask;
             if (_queueClearTask!=null) await _queueClearTask;
         }
@@ -456,7 +455,7 @@ public sealed partial class NativeWindow
         DisposeHistory();
         DisposeAppUpdates();
         _tick.Stop();_ingress.Dispose();
-        SessionState.Coordinator?.Stop();
+        SessionState.CancelWorkers();
         _preview.Dispose();
         _panelLayout.Dispose();
         _journalLayout.Dispose();

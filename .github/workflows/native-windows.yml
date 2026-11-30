@@ -77,6 +77,12 @@ jobs:
             --user "downloader:$VD_SERVER_PASSWORD" http://127.0.0.1:18081/api/update
           curl --fail --silent --show-error --max-time 4 --output /dev/null \
             --user "downloader:$VD_SERVER_PASSWORD" http://127.0.0.1:18081/static/app.js
+          "${compose[@]}" exec -T -u 10001 downloader python -c '
+          import socket
+          with socket.socket() as client:
+              client.settimeout(1)
+              assert client.connect_ex(("127.0.0.1", 8080)) != 0, "Private loopback egress is reachable"
+          '
 
   native:
     runs-on: windows-latest

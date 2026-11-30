@@ -49,7 +49,7 @@ flowchart TB
 | Запуск, единственный экземпляр и передача аргументов | [Program.cs](../../src/VideoDownloader/Program.cs) |
 | Импорт и буфер обмена | [InputIngressController.cs](../../src/VideoDownloader/UI/Controllers/InputIngressController.cs) |
 | Связывание UI и команд | [NativeWindow.cs](../../src/VideoDownloader/UI/Views/NativeWindow.cs) |
-| Очередь и статистика сессии | [QueueSessionController.cs](../../src/VideoDownloader/UI/Controllers/QueueSessionController.cs) |
+| Очередь, запуск выбранных заданий и статистика сессии | [QueueSessionController.cs](../../src/VideoDownloader/UI/Controllers/QueueSessionController.cs), [QueueStartPlan.cs](../../src/VideoDownloader/Downloads/QueueStartPlan.cs) |
 | Поиск и фильтры представления очереди | [QueueFilterController.cs](../../src/VideoDownloader/UI/Controllers/QueueFilterController.cs), [NativeWindow.QueueFilters.cs](../../src/VideoDownloader/UI/Views/NativeWindow.QueueFilters.cs) |
 | Порядок активных строк в списке загрузок | [DownloadsViewController.cs](../../src/VideoDownloader/UI/Controllers/DownloadsViewController.cs) |
 | Превью | [PreviewController.cs](../../src/VideoDownloader/UI/Controllers/PreviewController.cs), [PreviewService.cs](../../src/VideoDownloader/Preview/PreviewService.cs) |
@@ -60,6 +60,10 @@ flowchart TB
 | Формат и фрагмент отдельного URL | [DownloadSelection.cs](../../src/VideoDownloader/Downloads/DownloadSelection.cs), [MediaSelectionDialog.cs](../../src/VideoDownloader/UI/Views/MediaSelectionDialog.cs), [FragmentTimeline.cs](../../src/VideoDownloader/UI/Views/FragmentTimeline.cs) |
 | Деревья процессов Windows | [ManagedChildProcess.cs](../../src/VideoDownloader/Infrastructure/Windows/ManagedChildProcess.cs) |
 | Обновление Windows-пакета | [AppUpdateClient.cs](../../src/VideoDownloader/Updates/AppUpdateClient.cs), [AppUpdatePackage.cs](../../src/VideoDownloader/Updates/AppUpdatePackage.cs), [AppUpdateInstaller.cs](../../src/VideoDownloader/Updates/AppUpdateInstaller.cs), [AppUpdateBootstrap.cs](../../src/VideoDownloader/Updates/AppUpdateBootstrap.cs) |
+
+`NativeWindow` собирает параметры и показывает диалоги перед запуском. `QueueStartPlan` фиксирует выбранные записи и проверяет их после ожиданий. `QueueSessionController` готовит подтверждённую очередь, запускает координатор и дожидается его завершения при остановке.
+
+На VPS `JobStore` владеет SQLite, слотами, процессами и публикацией. `MediaRunner` выбирает команды yt-dlp и ffprobe, читает прогресс и проверяет медиа. Он получает запуск дочернего процесса и публикацию прогресса от владельца задания. [JobStore](../../server/queue_worker.py) · [MediaRunner](../../server/media_runner.py) · [Контракт Windows ↔ VPS](../../tests/fixtures/vps-contract/README.md)
 
 ## Обновление Windows-приложения
 
