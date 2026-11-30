@@ -291,10 +291,10 @@ internal static class LifecycleRegressionTests
         {
             string directory=Path.GetDirectoryName(target)!;Directory.CreateDirectory(directory);
             string assembly=typeof(LifecycleRegressionTests).Assembly.GetName().Name!;
-            foreach(string suffix in new[]{".dll",".deps.json",".runtimeconfig.json"})
+            foreach(string suffix in new[]{".deps.json",".runtimeconfig.json"})
                 File.Copy(Path.Combine(AppContext.BaseDirectory,assembly+suffix),Path.Combine(directory,assembly+suffix),true);
-            string application=typeof(PreviewService).Assembly.Location;
-            if(Path.GetFileName(application)!=assembly+".dll")File.Copy(application,Path.Combine(directory,Path.GetFileName(application)),true);
+            foreach(string library in Directory.EnumerateFiles(AppContext.BaseDirectory,"*.dll"))
+                File.Copy(library,Path.Combine(directory,Path.GetFileName(library)),true);
             File.Copy(Executable(),target,true);
         }
         string? previousPid=Environment.GetEnvironmentVariable("VD_PREVIEW_CONVERTER_PID");

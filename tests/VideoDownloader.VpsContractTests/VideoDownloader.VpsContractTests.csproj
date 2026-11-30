@@ -9,6 +9,7 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/VideoDownloader.Core/VideoDownloader.Core.csproj" />
     <!-- Build the Windows application first, then exercise its compiled HTTP
          client from the same Linux host as the real server. -->
     <Reference Include="VideoDownloader" ExternallyResolved="true"

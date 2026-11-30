@@ -62,7 +62,7 @@ WPF-интерфейс и движок расположены в `src/VideoDownl
 
 ## Русификация интерфейса и документации
 
-- Пользовательские ошибки локализует `Infrastructure/ErrorMessages.cs` по `CultureInfo.CurrentUICulture` (все локали `ru`); `CurrentCulture` отвечает за числа/даты, не язык сообщений. Перевод применяется только при отображении. Не меняй `RawError`, `CleanupError`, `LastError`, `LastWarning`, текст диагностических файлов/кеша или машинные `State`/`Status`; display-only поля помечай `JsonIgnore`. Сохраняй доступ к исходной диагностике. Для новых правил проверяй русскую и нерусскую UI-локаль, приоритет HTTP/auth над временными ошибками и отсутствие ложных совпадений по ID/URL. Не используй переведённый текст для retry, успеха или восстановления кеша.
+- Пользовательские ошибки локализует `src/VideoDownloader.Core/Infrastructure/ErrorMessages.cs` по `CultureInfo.CurrentUICulture` (все локали `ru`); `CurrentCulture` отвечает за числа/даты, не язык сообщений. Перевод применяется только при отображении. Не меняй `RawError`, `CleanupError`, `LastError`, `LastWarning`, текст диагностических файлов/кеша или машинные `State`/`Status`; display-only поля помечай `JsonIgnore`. Сохраняй доступ к исходной диагностике. Для новых правил проверяй русскую и нерусскую UI-локаль, приоритет HTTP/auth над временными ошибками и отсутствие ложных совпадений по ID/URL. Не используй переведённый текст для retry, успеха или восстановления кеша.
 - Названия встроенных профилей **локализуются только для отображения**. Идентификаторы `Universal`, `4K archive`, `MP4 compatibility`, `Music MP3`, `Subtitles archive` в `session.json` неизменны.
 - Маппинг находится в `src/VideoDownloader/Downloads/ProfileCatalog.cs`.
 - WPF-разметка должна содержать две кнопки: `OpenOutputDirectoryButton` возле `RetryFailedButton` и `OpenAppSettingsButton` возле `RegisterProtocolButton`. Обработчики обязательны в UI.
@@ -83,7 +83,7 @@ Engine использует:
 - <code>--print before_dl:__VD_PLAN__:</code> с ограниченными полями идентичности материала, форматов и позиции/размера плейлиста;
 - <code>--print after_move:__VD_FILE__:</code>.
 
-Структурированный вывод разбирается в `src/VideoDownloader/Downloads/YtDlpOutputParser.cs`, аргументы строит `YtDlpArguments` в том же каталоге. Согласованное завершение, отмена, публикация и очистка остаются в `DownloadCoordinator`.
+Структурированный вывод разбирается в `src/VideoDownloader.Core/Downloads/YtDlpOutputParser.cs`. Аргументы строит `YtDlpArguments` в Windows-проекте. Согласованное завершение, отмена, публикация и очистка остаются в `DownloadCoordinator`.
 
 Human-readable stdout допустимо анализировать только для вспомогательных событий вроде merge/error diagnostics.
 
@@ -249,7 +249,7 @@ Reorder / drag/drop / обычный download selected остаются забл
 
 ### Повторы только временных ошибок
 
-Классификация находится в `src/VideoDownloader/Downloads/YtDlpOutputParser.cs`; решение о повторе выполняет `DownloadCoordinator`.
+Классификация и бюджет находятся в `YtDlpOutputParser` и `YtDlpRetryPolicy` проекта `src/VideoDownloader.Core`. Координатор ограничивает повторы фазой передачи и выполняет задержку.
 
 Не retry permanent/auth/unavailable ошибки бессмысленно. По умолчанию внешний backoff:
 
@@ -382,7 +382,7 @@ Reorder / drag/drop / обычный download selected остаются забл
 
 ## Сборка и состав пакета
 
-Единственный Windows-проект приложения — `src/VideoDownloader/VideoDownloader.csproj`: Windows x64, .NET 8, WPF, автономный EXE. Пользователь запускает EXE напрямую. Обязательны соседние yt-dlp, XAML, ресурсы и `collection-plugins/`; единственный EXE не заменяет весь portable ZIP. Android собирается отдельно из `android/`, как описано выше.
+Приложение `src/VideoDownloader/VideoDownloader.csproj` собирается как автономный WPF EXE для Windows x64. Модели и правила используют библиотеку `src/VideoDownloader.Core` на .NET 8, которую можно проверять на Linux. Пользователь запускает EXE напрямую. Обязательны соседние yt-dlp, XAML, ресурсы и `collection-plugins/`; единственный EXE не заменяет весь portable ZIP. Android собирается отдельно из `android/`, как описано выше.
 
 `scripts/build.ps1 -Task Publish` создаёт `dist/native`, `dist/VideoDownloader-native.zip` и SHA-256. Параметры `-Version`, `-OutputDirectory`, `-ArchivePath`, `-ChecksumPath` позволяют main-only release job выбрать версию и имена файлов без второго упаковщика.
 

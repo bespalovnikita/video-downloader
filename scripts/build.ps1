@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'src/VideoDownloader/VideoDownloader.csproj'
+$coreTests = Join-Path $root 'tests/VideoDownloader.Core.Tests/VideoDownloader.Core.Tests.csproj'
 $testProject = Join-Path $root 'tests/VideoDownloader.Tests/VideoDownloader.Tests.csproj'
 $uiTestProject = Join-Path $root 'tests/VideoDownloader.UiTests/VideoDownloader.UiTests.csproj'
 
@@ -36,6 +37,7 @@ try {
             & (Join-Path $PSScriptRoot 'smoke.ps1')
             Invoke-DotNet -Arguments @('build', $project, '-c', $Configuration)
             & (Join-Path $PSScriptRoot 'russian-ui-tests.ps1') -Configuration $Configuration
+            Invoke-DotNet -Arguments @('run', '--project', $coreTests, '-c', $Configuration)
             Invoke-DotNet -Arguments @('run', '--project', $testProject, '-c', $Configuration)
             Invoke-DotNet -Arguments @('build', $uiTestProject, '-c', $Configuration)
             & (Join-Path $PSScriptRoot 'gui-startup.ps1') -Configuration $Configuration

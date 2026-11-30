@@ -144,10 +144,7 @@ public sealed class AppPersistence
             }
         }
     }
-    public static bool ValidUrl(string? candidate) =>
-        Uri.TryCreate(candidate,UriKind.Absolute,out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-        && !string.IsNullOrEmpty(uri.Host);
+    public static bool ValidUrl(string? candidate)=>VideoPageUrl.IsHttpUrl(candidate);
 
     public Dictionary<string,DateTimeOffset?> ReadHistory() => ProfileBackupTransaction.Access(_dir,_history.ReadHistory);
     public void AppendSuccess(string url) => ProfileBackupTransaction.Access(_dir,()=>{_history.AppendSuccess(url);return 0;});
