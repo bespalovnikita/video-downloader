@@ -126,8 +126,11 @@ internal static class ReviewRegressionTests
             ("video", 20, 20), ("video", 70, 70), ("audio", 50, 50) })
             Console.WriteLine($"__VD_PROGRESS__|{percent}%|1KiB/s|1|{bytes}|120|{stream}");
         if(url.EndsWith("unknown-percent",StringComparison.Ordinal))
+        {
             foreach(string percent in new[]{"N/A","NaN","Infinity"})
-                Console.WriteLine($"__VD_PROGRESS__|{percent}|1KiB/s|1|50|120|audio");
+                Console.WriteLine($"__VD_PROGRESS__|{percent}|1KiB/s|1|N/A|120|audio");
+            Console.WriteLine("__VD_PROGRESS__|50%|1KiB/s|1|50|120|audio");
+        }
         Console.Error.WriteLine("[fixture] Process stderr remains identifiable");
         Console.WriteLine("__VD_FILE__:" + media);
         return true;
@@ -327,7 +330,7 @@ internal static class ReviewRegressionTests
                     unknown.Any(record=>record.Message.Contains("unknown_percent",StringComparison.Ordinal)),
                     "An unknown upstream percentage must keep the previous 50% and explain why its raw value is missing: "+
                     string.Join(" | ",unknown.Select(record=>record.Message)));
-                Require(row.TransferredBytes==220,"Unknown percentages must not disturb byte accounting");
+                Require(row.TransferredBytes==220,"Unknown progress and byte counts must not disturb byte accounting");
             });
 
             await Check("a failing trace consumer cannot change a verified download result", async directory=>

@@ -69,8 +69,10 @@ internal sealed class DownloadProgressTrace
         var reasons=new List<string>();
         if(!_seen)reasons.Add("first_sample");
         if(_seen && _component!=progress.Component)reasons.Add("component_change");
-        if(known && progress.DownloadedBytes<previous.Bytes)reasons.Add("counter_reset");
+        if(known && progress.DownloadedBytesKnown && progress.DownloadedBytes<previous.Bytes)reasons.Add("counter_reset");
         if(progress.PercentKnown && _seen && shown<_shown)reasons.Add("percent_regression");
+        if(known && previous.Known && progress.PercentKnown && progress.DownloadedBytesKnown &&
+            progress.DownloadedBytes>=previous.Bytes && progress.Percent<previous.Percent)reasons.Add("estimate_revision");
         if(known && previous.Total!=progress.TotalBytes)reasons.Add("total_change");
         if(!progress.PercentKnown && (!known || previous.Known))reasons.Add("unknown_percent");
         if(progress.PercentKnown && progress.Percent>=100 && (!known || !previous.Known || previous.Percent<100))reasons.Add("component_complete");
@@ -90,7 +92,8 @@ internal sealed class DownloadProgressTrace
             _lastSample=now;_skipped=0;
         }
         else _skipped++;
-        _components[progress.Component]=(progress.DownloadedBytes,progress.TotalBytes,progress.Percent,progress.PercentKnown);
+        _components[progress.Component]=(progress.DownloadedBytesKnown?progress.DownloadedBytes:previous.Bytes,
+            progress.TotalBytes,progress.Percent,progress.PercentKnown);
         _component=progress.Component;_shown=shown;_seen=true;
         return result;
     }

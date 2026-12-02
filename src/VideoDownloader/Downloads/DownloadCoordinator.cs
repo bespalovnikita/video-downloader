@@ -599,16 +599,19 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                                     string counterKey=DownloadResumeStore.ComponentIdentity(component);
                                     if(!streamed.TryGetValue(component,out long previous) && reuseRetainedCounters)
                                         previous=validated!.State.ComponentBytes.GetValueOrDefault(counterKey);
-                                    long bytes=Math.Max(0,progress.DownloadedBytes);
+                                    long bytes=progress.DownloadedBytesKnown?progress.DownloadedBytes:previous;
                                     // A retry can reset a component counter. Keep
                                     // its new baseline and count the retried bytes;
                                     // identical final samples still contribute zero.
-                                    transferred+=bytes<previous ? bytes : bytes-previous;
-                                    streamed[component]=bytes;
-                                    if(item.ResumeState is {} resume && (resume.ComponentBytes.Count<2048 || resume.ComponentBytes.ContainsKey(counterKey)))
+                                    if(progress.DownloadedBytesKnown)
                                     {
-                                        var counters=new Dictionary<string,long>(resume.ComponentBytes,StringComparer.Ordinal){[counterKey]=bytes};
-                                        item.ResumeState=resume with{ComponentBytes=counters};
+                                        transferred+=bytes<previous ? bytes : bytes-previous;
+                                        streamed[component]=bytes;
+                                        if(item.ResumeState is {} resume && (resume.ComponentBytes.Count<2048 || resume.ComponentBytes.ContainsKey(counterKey)))
+                                        {
+                                            var counters=new Dictionary<string,long>(resume.ComponentBytes,StringComparer.Ordinal){[counterKey]=bytes};
+                                            item.ResumeState=resume with{ComponentBytes=counters};
+                                        }
                                     }
                                     item.TransferredBytes=transferred;
                                     // Separate pipe readers may deliver a final sample of
