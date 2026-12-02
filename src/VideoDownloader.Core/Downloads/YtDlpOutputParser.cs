@@ -20,6 +20,7 @@ internal abstract record YtDlpOutputEvent
         : YtDlpOutputEvent
     {
         internal bool PercentKnown { get; init; } = true;
+        internal bool DownloadedBytesKnown { get; init; }
         internal string RawPercent { get; init; } = "";
         internal string VideoCodec { get; init; } = "";
         internal string AudioCodec { get; init; } = "";
@@ -53,10 +54,11 @@ internal static class YtDlpOutputParser
             bool percentKnown=double.TryParse(percentText,NumberStyles.Float,CultureInfo.InvariantCulture,out double pct)
                 && double.IsFinite(pct);
             if (!percentKnown) pct=0;
-            long.TryParse(segments[4],NumberStyles.Integer,CultureInfo.InvariantCulture,out long bytes);
+            bool downloadedBytesKnown=long.TryParse(segments[4],NumberStyles.Integer,CultureInfo.InvariantCulture,out long bytes)
+                && bytes>=0;
             long.TryParse(segments[5],NumberStyles.Integer,CultureInfo.InvariantCulture,out long total);
             return new YtDlpOutputEvent.Progress(pct,segments[2].Trim(),segments[3].Trim(),bytes,total,segments[6])
-                { PercentKnown=percentKnown, RawPercent=percentText,
+                { PercentKnown=percentKnown, DownloadedBytesKnown=downloadedBytesKnown, RawPercent=percentText,
                     VideoCodec=segments.Length>7 ? segments[7] : "", AudioCodec=segments.Length>8 ? segments[8] : "",
                     SectionStart=segments.Length>9?SectionNumber(segments[9]):null,
                     SectionEnd=segments.Length>10?SectionNumber(segments[10]):null };
@@ -79,9 +81,9 @@ internal static class YtDlpOutputParser
             var root=document.RootElement;
             if(root.ValueKind!=JsonValueKind.Object)return null;
             string Text(string name)=>root.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()??"" : "";
-            // Null is an unknown count in real extractor plans. Other wrong
-            // types invalidate the optional plan instead of inventing zero.
-            int Number(string name)=>root.TryGetProperty(name,out var value) && value.ValueKind!=JsonValueKind.Null && value.TryGetInt32(out int number) && number>0 ? number : 0;
+            // Invalid optional playlist metadata must not discard the selected formats.
+            int Number(string name)=>root.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.Number &&
+                value.TryGetInt32(out int number) && number>0 ? number : 0;
             var formats=new List<string>();
             if(root.TryGetProperty("requested_formats.:.format_id",out var parts) && parts.ValueKind==JsonValueKind.Array)
                 foreach(var part in parts.EnumerateArray().Take(32))

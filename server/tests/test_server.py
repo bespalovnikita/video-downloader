@@ -546,8 +546,10 @@ class ServerIntegrationTests(unittest.TestCase):
         store = JobStore(self.directory / "data", yt_dlp="fixture-engine", max_concurrent=1, disk_reserve=64 * MIB)
         child = store._child
         wait_for_retry = store._wait_for_retry
+        report_progress = store._report_progress
         launches = {}
         retry_delays = {}
+        visible_progress = {}
         cancelled_job = "c" * 32
         cancellation_ready = threading.Event()
 
@@ -558,6 +560,10 @@ class ServerIntegrationTests(unittest.TestCase):
                 wait_for_retry(job_id, delay)
             else:
                 wait_for_retry(job_id, 0.01)
+
+        def report(job_id, progress):
+            visible_progress.setdefault(job_id, []).append(progress)
+            report_progress(job_id, progress)
 
         @contextmanager
         def fixture(job_id, command):
@@ -575,6 +581,9 @@ class ServerIntegrationTests(unittest.TestCase):
             if case == "component":
                 lines[0] = '__VD_REMOTE_PLAN__:{"requested_formats.:.format_id":["v","a"]}'
                 lines.append('__VD_PROGRESS__:100%|v')
+            elif case == "estimate":
+                lines.extend(("__VD_PROGRESS__:75%|mp4|75", "__VD_PROGRESS__:58%|mp4|80",
+                              "__VD_PROGRESS__:82%|subtitle|90", "__VD_PROGRESS__:20%|mp4|20"))
             elif attempt == 1:
                 percent = "80.0" if case == "boundary" else "80.5"
                 lines.append(f'__VD_PROGRESS__:{percent}%|mp4')
@@ -598,10 +607,13 @@ class ServerIntegrationTests(unittest.TestCase):
 
         options = RemoteOptions("Best", "Auto", "Auto", False, False)
         try:
-            with mock.patch.object(store, "_child", fixture), mock.patch.object(store, "_wait_for_retry", wait):
+            with (mock.patch.object(store, "_child", fixture),
+                  mock.patch.object(store, "_wait_for_retry", wait),
+                  mock.patch.object(store, "_report_progress", report)):
                 for index, (case, expected_state, expected_attempts) in enumerate((
                     ("recover", "completed", 11), ("exhausted", "failed", 11), ("boundary", "failed", 1),
-                    ("missing", "failed", 1), ("component", "failed", 1), ("denied", "failed", 1), ("processing", "failed", 1),
+                    ("missing", "failed", 1), ("component", "failed", 1), ("denied", "failed", 1),
+                    ("processing", "failed", 1), ("estimate", "failed", 1),
                 ), 1):
                     with self.subTest(case=case):
                         job = f"{index:032x}"
@@ -613,6 +625,8 @@ class ServerIntegrationTests(unittest.TestCase):
                         self.assertEqual(store.get_remote(job)["state"], expected_state)
                         self.assertEqual(len(launches[job]), expected_attempts)
                         self.assertEqual(retry_delays.get(job, []), [5, 10] + [20] * 8 if expected_attempts == 11 else [])
+                        if case == "estimate":
+                            self.assertEqual(visible_progress[job], [75, 20])
                         for data, command in launches[job][1:]:
                             self.assertEqual(data, media[:-16])
                             self.assertIn("--continue", command)

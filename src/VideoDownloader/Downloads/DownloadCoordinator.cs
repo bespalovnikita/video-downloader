@@ -544,7 +544,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                     mediaPath="";
                     reportedMedia.Clear();
                     subtitleManifests.Clear();
-                    progressPlan.Reset();
+                    if(!continuingLateTransfer)progressPlan.Reset();
                     fragmentPlans.Clear();
                     fragmentPercent.Clear();
                     if(selectedFragments>1)streamed.Clear();
@@ -616,6 +616,7 @@ public sealed partial class DownloadCoordinator : IAsyncDisposable
                                     // bytes, but never turn it into the next range's UI.
                                     if(selectedFragments>1 && fragment<reportedMedia.Count)break;
                                     var activePlan=selectedFragments>1?FragmentPlan(fragment):progressPlan;
+                                    if(!activePlan.Accepts(progress))break;
                                     var display=activePlan.Observe(progress,
                                         selectedFragments>1?fragmentPercent.GetValueOrDefault(fragment):item.Progress);
                                     if(selectedFragments>1)fragmentPercent[fragment]=display.Percent;

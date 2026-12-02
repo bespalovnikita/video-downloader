@@ -5,8 +5,8 @@ import org.junit.Test
 
 class DownloadProgressPlanTest {
     private fun plan(json: String) = ProgressMarkers.parse("__VD_PLAN__:$json") as MarkerEvent.Plan
-    private fun sample(component: String, percent: String, video: String = "none", audio: String = "mp4a") =
-        ProgressMarkers.parse("__VD_PROGRESS__|$percent|1KiB/s|10|50|100|$component|$video|$audio") as MarkerEvent.Progress
+    private fun sample(component: String, percent: String, video: String = "none", audio: String = "mp4a", bytes: Int = 50) =
+        ProgressMarkers.parse("__VD_PROGRESS__|$percent|1KiB/s|10|$bytes|100|$component|$video|$audio") as MarkerEvent.Progress
 
     @Test fun selectedVideoAndAudioContributeToOneTaskWithoutAnAudioReset() {
         val aggregate = DownloadProgressPlan()
@@ -35,7 +35,10 @@ class DownloadProgressPlanTest {
             assertNull(current.componentPercent)
             assertTrue(current.detail.endsWith("?"))
         }
-        current = aggregate.observe(sample("test:a", "20"), current)
+        current = aggregate.observe(sample("test:a", "20", bytes = 60), current)
+        assertEquals(74.25f, current.percent, 0.001f)
+        assertEquals(50f, current.componentPercent!!, 0f)
+        current = aggregate.observe(sample("test:a", "20", bytes = 20), current)
         assertEquals("A real stream regression must remain visible", 59.4f, current.percent, 0.001f)
         current = aggregate.observe(sample("test:a", "100"), current)
         assertEquals("Publication alone may set task progress to 100", 99f, current.percent, 0.001f)

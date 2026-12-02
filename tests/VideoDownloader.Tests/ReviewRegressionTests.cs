@@ -37,7 +37,13 @@ internal static class ReviewRegressionTests
             string partial=Path.Combine(stage,"fixture.mp4.part");
             int launch=File.Exists(partial)?int.Parse(File.ReadAllText(partial),System.Globalization.CultureInfo.InvariantCulture)+1:1;
             if(!url.EndsWith("no-part",StringComparison.Ordinal))File.WriteAllText(partial,launch.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if(launch==1)
+            if(url.EndsWith("recover",StringComparison.Ordinal) || url.EndsWith("exhausted",StringComparison.Ordinal))
+            {
+                Console.WriteLine("__VD_PLAN__:{\"id\":\"fixture\",\"requested_formats.:.format_id\":[\"video\",\"audio\"]}");
+                Console.WriteLine("__VD_PROGRESS__|100%|1KiB/s|1|1000|1000|fixture:video");
+                Console.WriteLine("__VD_PROGRESS__|61%|1KiB/s|1|610|1000|fixture:audio");
+            }
+            else if(launch==1)
             {
                 bool boundary=url.EndsWith("boundary",StringComparison.Ordinal);
                 string percent=boundary?"80":"80.5";
@@ -508,7 +514,7 @@ internal static class ReviewRegressionTests
                     bool progressKept=true;
                     await using var coordinator=new DownloadCoordinator(TestExecutable(),data,options,item=>
                     {
-                        if(item.State is ("Retrying" or "Starting") && retries>0 && name is ("recover" or "exhausted"))
+                        if(item.State is ("Retrying" or "Starting" or "Downloading") && retries>0 && name is ("recover" or "exhausted"))
                             progressKept&=item.Progress>79;
                     },message=>
                     {
