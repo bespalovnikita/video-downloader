@@ -6,9 +6,11 @@ import java.util.Locale
 
 /** A component's 100% is not a verified, published file. Keep each fraction separate. */
 internal class DownloadProgressPlan {
+    private data class ComponentSample(val percent: Float, val bytes: Long?)
+
     private var plan: MarkerEvent.Plan? = null
     private var selectedComponents: Set<String> = emptySet()
-    private val fractions = linkedMapOf<String, Float>()
+    private val fractions = linkedMapOf<String, ComponentSample>()
     private val observed = linkedMapOf<String, Int>()
 
     fun reset() { plan = null; selectedComponents = emptySet(); fractions.clear(); observed.clear() }
@@ -44,9 +46,15 @@ internal class DownloadProgressPlan {
         val parts = maxOf(selected, observed.size, 1)
         val raw = sample.value.componentPercent?.takeIf(Float::isFinite)?.coerceIn(0f, 100f)
         var percent = previous.percent.takeIf(Float::isFinite)?.coerceIn(0f, 99f) ?: 0f
+        var shown = raw
         if (raw != null) {
-            if (selected > 0) fractions[sample.component] = raw
-            percent = if (selected > 0) fractions.values.sum() / parts * 0.99f else raw.coerceAtMost(99f)
+            val bytes = sample.value.downloadedBytes.takeIf { sample.downloadedBytesKnown }
+            val prior = fractions[key]
+            // A revised size estimate can lower the percentage while bytes advance.
+            shown = if (bytes != null && prior?.bytes != null && bytes >= prior.bytes) maxOf(prior.percent, raw) else raw
+            if (part != null) fractions[key] = ComponentSample(shown, bytes)
+            percent = if (selected > 0) fractions.values.sumOf { it.percent.toDouble() }.toFloat() / parts * 0.99f
+                else shown.coerceAtMost(99f)
             val current = plan
             if (current != null && current.mediaIndex > 0 && current.mediaCount > 0 && current.mediaIndex <= current.mediaCount)
                 percent = 99f * (current.mediaIndex - 1 + percent / 99f) / current.mediaCount
@@ -56,12 +64,12 @@ internal class DownloadProgressPlan {
             codecPresent(sample.audioCodec) -> "Аудио"
             else -> "Поток"
         }
-        val rawText = raw?.let { String.format(Locale.getDefault(), "%.1f%%", it) } ?: "?"
+        val percentText = shown?.let { String.format(Locale.getDefault(), "%.1f%%", it) } ?: "?"
         val position = previous.playlistIndex?.let { "Материал $it/${previous.playlistCount} · " }.orEmpty()
-        val detail = "$position$kind ${part ?: "?"}/${if (selected > 0) parts.toString() else "?"} · $rawText"
+        val detail = "$position$kind ${part ?: "?"}/${if (selected > 0) parts.toString() else "?"} · $percentText"
         return sample.value.copy(
             percent = percent.coerceIn(0f, 99f), title = previous.title,
-            transferredBytes = previous.transferredBytes, componentPercent = raw, component = sample.component,
+            transferredBytes = previous.transferredBytes, componentPercent = shown, component = sample.component,
             detail = detail, stage = EngineStage.DOWNLOADING, attempt = previous.attempt, quality = previous.quality,
             playlistIndex = previous.playlistIndex, playlistCount = previous.playlistCount,
             componentIndex = part, componentCount = parts.takeIf { selected > 0 }, planKnown = selected > 0,

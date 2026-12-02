@@ -142,7 +142,8 @@ class MediaRunner:
             "--no-playlist", "--playlist-items", "1", "--no-overwrites", "--no-simulate",
             "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "3", "--continue",
             "--encoding", "utf-8", "--no-colors", "--newline", "--progress", "--progress-delta", "0.5",
-            "--progress-template", f"download:{PROGRESS_MARKER}%(progress._percent_str)s|%(info.format_id)s",
+            "--progress-template",
+            f"download:{PROGRESS_MARKER}%(progress._percent_str)s|%(info.format_id)s|%(progress.downloaded_bytes)s",
             "--progress-template", f"postprocess:{PROCESSING_MARKER}",
             "--print", f"before_dl:{TRANSFER_MARKER}",
             "--print", (f"before_dl:{REMOTE_PLAN_MARKER}"
@@ -169,17 +170,23 @@ class MediaRunner:
         with child(command) as process:
             for line in iter(lambda: process.stdout.readline(64 * 1024), ""):
                 if line.startswith(PROGRESS_MARKER):
-                    raw_percent, _, component = line[len(PROGRESS_MARKER):].strip().partition("|")
+                    raw_percent, _, details = line[len(PROGRESS_MARKER):].strip().partition("|")
+                    component, _, raw_bytes = details.partition("|")
                     percent = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)%\s*", raw_percent)
-                    if percent:
-                        sample = min(100.0, float(percent[1]))
-                        if component in formats:
-                            fractions[component] = sample
-                            sample = sum(fractions.values()) / len(formats)
-                            best_progress = max(best_progress, sample)
-                        elif formats:
-                            continue
-                        current = min(99, int(max(sample, retained_progress)))
+                    if percent and (not formats or component in formats):
+                        raw = min(100.0, float(percent[1]))
+                        downloaded = int(raw_bytes) if re.fullmatch(r"[0-9]{1,20}", raw_bytes) else None
+                        if not formats and component not in fractions:
+                            fractions.clear()
+                        _, previous_shown, previous_bytes = fractions.get(component, (0.0, 0.0, None))
+                        shown = raw
+                        if downloaded is not None and previous_bytes is not None and downloaded >= previous_bytes:
+                            shown = max(previous_shown, raw)
+                        fractions[component] = (raw, shown, downloaded)
+                        if formats:
+                            best_progress = max(best_progress, sum(value[0] for value in fractions.values()) / len(formats))
+                            shown = sum(value[1] for value in fractions.values()) / len(formats)
+                        current = min(99, int(max(shown, retained_progress)))
                         if current != progress:
                             report_progress(current)
                             progress = current
@@ -204,7 +211,10 @@ class MediaRunner:
                     parts = plan.get("requested_formats.:.format_id") or [plan.get("format_id")]
                     if (not retained_formats and isinstance(parts, list) and 1 <= len(parts) <= 32 and
                             all(isinstance(part, str) and FORMAT_ID.fullmatch(part) for part in parts)):
-                        formats = tuple(dict.fromkeys(parts))
+                        selected_formats = tuple(dict.fromkeys(parts))
+                        if formats != selected_formats:
+                            fractions.clear()
+                            formats = selected_formats
                 elif line.startswith(FILE_MARKER):
                     if outputs:
                         raise DownloadError("Движок вернул больше одного файла для этой ссылки.")
